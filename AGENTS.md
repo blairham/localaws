@@ -4,10 +4,12 @@ Guidance for AI coding agents working in this repository. `CLAUDE.md` imports th
 
 ## Project overview
 
-**localaws** runs AWS services in one process on one port (4566), in memory, for tests and local development, as LocalStack does. Point any AWS SDK, the AWS CLI or Terraform at `http://localhost:4566`.
+**localaws** runs AWS services on one port (4566), in memory, for tests and local development, as LocalStack does — but in a kind cluster rather than a bare container, for portability. Point any AWS SDK, the AWS CLI or Terraform at `http://localhost:4566`.
 
 - Module path: `github.com/blairham/localaws`, Go 1.27 (pinned in `.tool-versions`; move it and `go.mod`'s `go` directive together).
-- The server is **stdlib only**. The AWS SDK is a test dependency: the SDK tests are what prove the wire format.
+- The **server** (`internal/gateway` and the services under it) is **stdlib only**; `go list -deps ./internal/gateway` must show no k8s or kind package. Only the CLI's kind runtime (`internal/kindrt`) imports `sigs.k8s.io/kind`. The AWS SDK is a test dependency: the SDK tests are what prove the wire format.
+- Coverage grows by hand-writing services in priority order (decided 2026-12-25), not by generating them from the Smithy models. The kind-aws `addons/awsapi` gateway (RDS, ElastiCache, MSK control planes over real engines) is to be folded in here.
+- The kind runtime never writes `~/.kube/config`: its kubeconfig lives in localaws's state directory. Keep it that way — kind's default switches the user's current context.
 - Account `000000000000`; the region is the one a request is signed for (default `us-east-1`); credentials are never checked.
 
 ## Quick reference
@@ -15,7 +17,7 @@ Guidance for AI coding agents working in this repository. `CLAUDE.md` imports th
 ```sh
 make build        # -> dist/localaws
 make test         # go test -race ./...
-make run          # build, then localaws start in the foreground
+make run          # build, then localaws serve in the foreground (no kind)
 make image        # docker build -t localaws:dev .
 go test ./internal/gateway -run TestDynamoDB -v
 ```
@@ -23,7 +25,8 @@ go test ./internal/gateway -run TestDynamoDB -v
 ## Layout
 
 ```
-cmd/localaws/         the CLI: start [-d], stop, status, logs, reset, env, services, version
+cmd/localaws/         the CLI: start (-runtime kind|process), stop, status, logs, reset, env, services, serve, version
+internal/kindrt/      the kind runtime: cluster, image load, the gateway's Deployment and Service, logs
 internal/gateway/     the edge router; sdk_test.go drives every service with the real AWS SDK for Go
 internal/awsproto/    shared wire formats: JSON and query/XML protocols and errors, aws-chunked bodies, IDs, ARNs
 internal/s3/          REST-XML

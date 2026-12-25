@@ -17,7 +17,7 @@ install:
 	GOBIN=$(INSTALL_DIR) go install $(LDFLAGS) ./cmd/localaws
 
 run: build
-	./$(DIST_DIR)/$(BINARY_NAME) start
+	./$(DIST_DIR)/$(BINARY_NAME) serve
 
 image:
 	docker build --build-arg VERSION=$(VERSION) -t $(IMAGE) -t localaws:dev .

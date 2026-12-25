@@ -20,6 +20,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -34,19 +35,23 @@ var Version = "dev"
 const usage = `localaws — AWS on your machine, on one port
 
 usage:
-  localaws start    [flags]   run the services (in the foreground, or -d in the background)
-  localaws stop               stop the background instance
+  localaws start    [flags]   run the services in a kind cluster (or -runtime=process, on this machine)
+  localaws stop               stop localaws (deletes its kind cluster, or the background process)
   localaws status   [-json]   report whether localaws is up and which services run
-  localaws logs     [-f]      print the background instance's log
+  localaws logs     [-f]      print localaws's log
   localaws reset              discard every resource in a running instance
   localaws env                print the environment that points AWS tools at localaws
   localaws services           list the services localaws emulates
+  localaws serve    [flags]   run the server in the foreground (what the cluster's pod runs)
   localaws version            print the version
 
 environment:
-  LOCALAWS_LISTEN     address to listen on (default :4566)
+  LOCALAWS_RUNTIME    where start runs localaws: kind (default) or process
+  LOCALAWS_LISTEN     address to publish on (default :4566)
   LOCALAWS_ENDPOINT   where the client commands find localaws (default http://localhost:4566)
   LOCALAWS_SERVICES   comma-separated services to run (default: all)
+  LOCALAWS_IMAGE      the image the kind runtime runs (default localaws:<version>, else ghcr.io)
+  LOCALAWS_CLUSTER    the kind cluster's name (default localaws)
 
 run "localaws <command> -h" for a command's flags
 `
@@ -61,8 +66,10 @@ func main() {
 	switch os.Args[1] {
 	case "start":
 		err = runStart(args)
+	case "serve":
+		err = runServe(args)
 	case "stop":
-		err = runStop()
+		err = runStop(args)
 	case "status":
 		err = runStatus(args)
 	case "logs":
@@ -114,46 +121,77 @@ func stateDir() (string, error) {
 	return dir, os.MkdirAll(dir, 0o755)
 }
 
-func runStart(args []string) error {
-	fs := flag.NewFlagSet("start", flag.ExitOnError)
-	listen := fs.String("listen", envOr("LOCALAWS_LISTEN", ":4566"), "address to listen on")
-	services := fs.String("services", envOr("LOCALAWS_SERVICES", ""), "comma-separated services to run (default: all)")
-	detach := fs.Bool("d", false, "run in the background; see `localaws logs` and `localaws stop`")
-	logFormat := fs.String("log-format", "text", "request log format: text or json")
-	quiet := fs.Bool("quiet", false, "log only errors")
-	_ = fs.Parse(args)
+// serveConfig is the server's flags, shared by serve and start.
+type serveConfig struct {
+	listen, services, logFormat string
+	quiet                       bool
+}
 
+func (c *serveConfig) register(fs *flag.FlagSet) {
+	fs.StringVar(&c.listen, "listen", envOr("LOCALAWS_LISTEN", ":4566"), "address to listen on")
+	fs.StringVar(&c.services, "services", envOr("LOCALAWS_SERVICES", ""),
+		"comma-separated services to run (default: all)")
+	fs.StringVar(&c.logFormat, "log-format", "text", "request log format: text or json")
+	fs.BoolVar(&c.quiet, "quiet", false, "log only errors")
+}
+
+// enabled is the services asked for, checked against the ones localaws has;
+// empty means all.
+func (c *serveConfig) enabled() ([]string, error) {
+	if c.services == "" {
+		return nil, nil
+	}
 	var enabled []string
-	if *services != "" {
-		known := map[string]bool{}
-		for _, s := range gateway.Services {
-			known[s] = true
+	for s := range strings.SplitSeq(c.services, ",") {
+		s = strings.TrimSpace(s)
+		if !slices.Contains(gateway.Services, s) {
+			return nil, fmt.Errorf("unknown service %q (see `localaws services`)", s)
 		}
-		for _, s := range strings.Split(*services, ",") {
-			s = strings.TrimSpace(s)
-			if !known[s] {
-				return fmt.Errorf("unknown service %q (see `localaws services`)", s)
-			}
-			enabled = append(enabled, s)
-		}
+		enabled = append(enabled, s)
 	}
-	if *detach {
-		return startDetached(args)
-	}
+	return enabled, nil
+}
 
+// args is c as serve's command line, for a background process.
+func (c *serveConfig) args() []string {
+	return []string{
+		"serve", "-listen", c.listen, "-services", c.services,
+		"-log-format", c.logFormat, "-quiet=" + strconv.FormatBool(c.quiet),
+	}
+}
+
+func runServe(args []string) error {
+	fs := flag.NewFlagSet("serve", flag.ExitOnError)
+	var c serveConfig
+	c.register(fs)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	return serve(c)
+}
+
+// serve runs the gateway in the foreground until SIGINT or SIGTERM.
+func serve(c serveConfig) error {
+	enabled, err := c.enabled()
+	if err != nil {
+		return err
+	}
 	level := slog.LevelInfo
-	if *quiet {
+	if c.quiet {
 		level = slog.LevelError
 	}
 	var handler slog.Handler = slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level})
-	if *logFormat == "json" {
+	if c.logFormat == "json" {
 		handler = slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: level})
 	}
 	log := slog.New(handler)
 	slog.SetDefault(log)
 
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 	gw := gateway.New(enabled, Version, log)
-	ln, err := net.Listen("tcp", *listen)
+	var lc net.ListenConfig
+	ln, err := lc.Listen(ctx, "tcp", c.listen)
 	if err != nil {
 		return err
 	}
@@ -168,8 +206,6 @@ func runStart(args []string) error {
 		strings.Join(gw.Enabled(), ","),
 	)
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Serve(ln) }()
 	select {
@@ -183,9 +219,15 @@ func runStart(args []string) error {
 	return srv.Shutdown(shutdown)
 }
 
-func startDetached(args []string) error {
-	if h, err := fetchHealth(); err == nil {
-		return fmt.Errorf("localaws is already running at %s (version %s)", endpoint(), h.Version)
+// startDetached runs serve in the background, logging to the state
+// directory, and waits for it to answer.
+func startDetached(c serveConfig) error {
+	base, _, _, err := listenURL(c.listen)
+	if err != nil {
+		return err
+	}
+	if h, herr := fetchHealthAt(base); herr == nil {
+		return fmt.Errorf("localaws is already running at %s (version %s)", base, h.Version)
 	}
 	dir, err := stateDir()
 	if err != nil {
@@ -201,13 +243,8 @@ func startDetached(args []string) error {
 	if err != nil {
 		return err
 	}
-	var childArgs []string
-	for _, a := range args {
-		if a != "-d" && a != "--d" && a != "-d=true" {
-			childArgs = append(childArgs, a)
-		}
-	}
-	cmd := exec.Command(self, append([]string{"start"}, childArgs...)...)
+	// Background, not a cancellable context: the child must outlive this command.
+	cmd := exec.CommandContext(context.Background(), self, c.args()...)
 	cmd.Stdout, cmd.Stderr = logFile, logFile
 	detachProcess(cmd)
 	if err := cmd.Start(); err != nil {
@@ -219,8 +256,8 @@ func startDetached(args []string) error {
 	}
 	_ = cmd.Process.Release()
 	for range 50 {
-		if _, err := fetchHealth(); err == nil {
-			fmt.Printf("localaws is running at %s (pid %d, log %s)\n", endpoint(), pid, logPath)
+		if _, err := fetchHealthAt(base); err == nil {
+			fmt.Printf("localaws is running at %s (pid %d, log %s)\n", base, pid, logPath)
 			return nil
 		}
 		time.Sleep(100 * time.Millisecond)
@@ -228,16 +265,9 @@ func startDetached(args []string) error {
 	return fmt.Errorf("localaws did not become ready; see %s", logPath)
 }
 
-func runStop() error {
-	dir, err := stateDir()
-	if err != nil {
-		return err
-	}
-	pidPath := filepath.Join(dir, "localaws.pid")
+// stopProcess stops the background process whose pid file is at pidPath.
+func stopProcess(pidPath string) error {
 	raw, err := os.ReadFile(pidPath)
-	if errors.Is(err, os.ErrNotExist) {
-		return errors.New("no background instance (it was not started with `localaws start -d`)")
-	}
 	if err != nil {
 		return err
 	}
@@ -257,9 +287,16 @@ func runStop() error {
 	return nil
 }
 
-func fetchHealth() (*gateway.Health, error) {
-	client := &http.Client{Timeout: 2 * time.Second}
-	resp, err := client.Get(endpoint() + "/_localaws/health")
+func fetchHealth() (*gateway.Health, error) { return fetchHealthAt(endpoint()) }
+
+func fetchHealthAt(base string) (*gateway.Health, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/_localaws/health", http.NoBody)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -292,15 +329,9 @@ func runStatus(args []string) error {
 	return nil
 }
 
-func runLogs(args []string) error {
-	fs := flag.NewFlagSet("logs", flag.ExitOnError)
-	follow := fs.Bool("f", false, "keep printing as the log grows")
-	_ = fs.Parse(args)
-	dir, err := stateDir()
-	if err != nil {
-		return err
-	}
-	f, err := os.Open(filepath.Join(dir, "localaws.log"))
+// tailFile prints the background process's log at path.
+func tailFile(path string, follow bool) error {
+	f, err := os.Open(filepath.Clean(path))
 	if err != nil {
 		return err
 	}
@@ -309,7 +340,7 @@ func runLogs(args []string) error {
 		if _, err := io.Copy(os.Stdout, f); err != nil {
 			return err
 		}
-		if !*follow {
+		if !follow {
 			return nil
 		}
 		time.Sleep(250 * time.Millisecond)

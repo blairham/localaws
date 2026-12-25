@@ -1,12 +1,13 @@
 # localaws
 
-AWS on your machine, on one port. localaws runs the AWS services most applications use, in memory, in a single
-binary, so tests and local development need no AWS account and no network. Point any AWS SDK, the AWS CLI or
-Terraform at `http://localhost:4566`, as you would LocalStack.
+AWS on your machine, on one port. localaws runs the AWS services applications use in a
+[kind](https://kind.sigs.k8s.io) cluster, so tests and local development need no AWS account and no network, and the
+same setup runs on any machine or CI runner with docker. Point any AWS SDK, the AWS CLI or Terraform at
+`http://localhost:4566`, as you would LocalStack.
 
 ```sh
-make build                       # -> dist/localaws
-./dist/localaws start            # foreground; or `start -d` for the background
+make build image                 # -> dist/localaws, and the localaws:<version> image
+./dist/localaws start            # creates kind cluster "localaws", runs the gateway in it, publishes :4566
 eval "$(./dist/localaws env)"    # AWS_ENDPOINT_URL=http://localhost:4566, test credentials, us-east-1
 
 aws s3 mb s3://my-bucket
@@ -32,21 +33,37 @@ checked. State is in memory: it is gone when localaws stops, or on `localaws res
 ## Commands
 
 ```
-localaws start    [flags]   run the services (-listen :4566, -services s3,sqs, -d, -log-format json, -quiet)
-localaws stop               stop the background instance
+localaws start    [flags]   run the services (-listen :4566, -services s3,sqs, -runtime kind|process, -image, -cluster)
+localaws stop               stop localaws: delete its kind cluster, or stop the background process
 localaws status   [-json]   report whether localaws is up and which services run
-localaws logs     [-f]      print the background instance's log
+localaws logs     [-f]      print localaws's log
 localaws reset              discard every resource in a running instance
 localaws env                print the environment that points AWS tools at localaws
 localaws services           list the services localaws emulates
+localaws serve    [flags]   run the server in the foreground (what the cluster's pod runs)
 localaws version            print the version
 ```
 
-`LOCALAWS_LISTEN`, `LOCALAWS_SERVICES` and `LOCALAWS_ENDPOINT` set the listen address, the services to run and where
-the client commands find localaws. `GET /_localaws/health` reports each service; `POST /_localaws/reset` discards
-everything.
+## Runtimes
 
-In docker: `make image && docker run -p 4566:4566 localaws:dev`.
+**kind** (the default). `start` creates a one-node kind cluster named `localaws` that maps host port 4566 to the
+gateway's NodePort (30566), loads the image into it, applies a Deployment and Service in namespace `localaws`, and
+waits until the gateway answers. It needs docker, but neither the `kind` nor the `kubectl` binary: kind is driven as a
+library and kubectl runs inside the node. The cluster's kubeconfig is written to
+`~/.local/state/localaws/kubeconfig-localaws` and `~/.kube/config` is never touched, so your current context stays
+where it was. The image is `localaws:<version>` when `make image` built it here (it is loaded into the cluster, and
+re-running `start` after a rebuild rolls the pod), else `ghcr.io/blairham/localaws:<version>`. `stop` deletes the
+cluster. kind fixes port mappings when it creates a cluster, so changing `-listen` needs a `stop` first.
+
+**process** (`-runtime=process`). The server runs on this machine, in the foreground or with `-d` in the
+background, for places without docker.
+
+`LOCALAWS_RUNTIME`, `LOCALAWS_LISTEN`, `LOCALAWS_SERVICES`, `LOCALAWS_IMAGE`, `LOCALAWS_CLUSTER` and
+`LOCALAWS_ENDPOINT` set the runtime, the published address, the services to run, the image, the kind cluster and
+where the client commands find localaws. `GET /_localaws/health` reports each service; `POST /_localaws/reset`
+discards everything.
+
+In plain docker: `make image && docker run -p 4566:4566 localaws:dev`.
 
 ## Pointing tools at it
 
