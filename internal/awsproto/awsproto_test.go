@@ -41,7 +41,10 @@ func TestReadBodyDecodesAWSChunked(t *testing.T) {
 
 func TestRegionAndService(t *testing.T) {
 	r, _ := http.NewRequest(http.MethodPost, "http://localhost/", nil)
-	r.Header.Set("Authorization", "AWS4-HMAC-SHA256 Credential=test/20261225/eu-west-1/sqs/aws4_request, SignedHeaders=host, Signature=x")
+	r.Header.Set(
+		"Authorization",
+		"AWS4-HMAC-SHA256 Credential=test/20261225/eu-west-1/sqs/aws4_request, SignedHeaders=host, Signature=x",
+	)
 	if Region(r) != "eu-west-1" || SigningService(r) != "sqs" || AccessKey(r) != "test" {
 		t.Fatalf("region %q service %q key %q", Region(r), SigningService(r), AccessKey(r))
 	}

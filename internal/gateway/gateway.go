@@ -16,14 +16,14 @@ import (
 	"sync"
 	"time"
 
-	"github.com/kindstack-io/localaws/internal/awsproto"
-	"github.com/kindstack-io/localaws/internal/dynamodb"
-	"github.com/kindstack-io/localaws/internal/s3"
-	"github.com/kindstack-io/localaws/internal/secretsmanager"
-	"github.com/kindstack-io/localaws/internal/sns"
-	"github.com/kindstack-io/localaws/internal/sqs"
-	"github.com/kindstack-io/localaws/internal/ssm"
-	"github.com/kindstack-io/localaws/internal/sts"
+	"github.com/blairham/localaws/internal/awsproto"
+	"github.com/blairham/localaws/internal/dynamodb"
+	"github.com/blairham/localaws/internal/s3"
+	"github.com/blairham/localaws/internal/secretsmanager"
+	"github.com/blairham/localaws/internal/sns"
+	"github.com/blairham/localaws/internal/sqs"
+	"github.com/blairham/localaws/internal/ssm"
+	"github.com/blairham/localaws/internal/sts"
 )
 
 // Services lists every service localaws emulates, in display order.
@@ -84,10 +84,24 @@ var targetPrefixes = map[string]string{
 }
 
 var queryActions = map[string]string{
-	"GetCallerIdentity": "sts", "AssumeRole": "sts", "AssumeRoleWithWebIdentity": "sts", "GetSessionToken": "sts",
-	"CreateTopic": "sns", "DeleteTopic": "sns", "ListTopics": "sns", "Publish": "sns", "PublishBatch": "sns", "Subscribe": "sns",
-	"Unsubscribe": "sns", "ListSubscriptions": "sns", "ListSubscriptionsByTopic": "sns", "GetTopicAttributes": "sns",
-	"SetTopicAttributes": "sns", "GetSubscriptionAttributes": "sns", "SetSubscriptionAttributes": "sns", "ConfirmSubscription": "sns",
+	"GetCallerIdentity":         "sts",
+	"AssumeRole":                "sts",
+	"AssumeRoleWithWebIdentity": "sts",
+	"GetSessionToken":           "sts",
+	"CreateTopic":               "sns",
+	"DeleteTopic":               "sns",
+	"ListTopics":                "sns",
+	"Publish":                   "sns",
+	"PublishBatch":              "sns",
+	"Subscribe":                 "sns",
+	"Unsubscribe":               "sns",
+	"ListSubscriptions":         "sns",
+	"ListSubscriptionsByTopic":  "sns",
+	"GetTopicAttributes":        "sns",
+	"SetTopicAttributes":        "sns",
+	"GetSubscriptionAttributes": "sns",
+	"SetSubscriptionAttributes": "sns",
+	"ConfirmSubscription":       "sns",
 }
 
 // serviceOf works out which service a request is for.
@@ -107,7 +121,8 @@ func serviceOf(r *http.Request) string {
 			return svc
 		}
 	}
-	if r.Method == http.MethodPost && strings.HasPrefix(r.Header.Get("Content-Type"), "application/x-www-form-urlencoded") {
+	if r.Method == http.MethodPost &&
+		strings.HasPrefix(r.Header.Get("Content-Type"), "application/x-www-form-urlencoded") {
 		if err := awsproto.ParseForm(r); err == nil {
 			if svc, ok := queryActions[r.Form.Get("Action")]; ok {
 				return svc
@@ -170,7 +185,13 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		rec.Header().Set("Content-Type", "application/json")
 		rec.WriteHeader(http.StatusNotImplemented)
-		_ = json.NewEncoder(rec).Encode(map[string]string{"__type": "InternalFailure", "message": "localaws does not emulate the " + svc + " service (or it is not enabled)"})
+		msg := map[string]string{
+			"__type":  "InternalFailure",
+			"message": "localaws does not emulate the " + svc + " service (or it is not enabled)",
+		}
+		if err := json.NewEncoder(rec).Encode(msg); err != nil {
+			g.log.Debug("writing response", "error", err)
+		}
 	} else {
 		handler.ServeHTTP(rec, r)
 	}
@@ -182,7 +203,23 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if status >= 500 {
 		level = slog.LevelError
 	}
-	g.log.Log(r.Context(), level, "request", "service", svc, "operation", *op, "status", status, "method", r.Method, "path", r.URL.Path, "duration", time.Since(start).Round(time.Microsecond))
+	g.log.Log(
+		r.Context(),
+		level,
+		"request",
+		"service",
+		svc,
+		"operation",
+		*op,
+		"status",
+		status,
+		"method",
+		r.Method,
+		"path",
+		r.URL.Path,
+		"duration",
+		time.Since(start).Round(time.Microsecond),
+	)
 }
 
 // Health is the body of GET /_localaws/health.
@@ -193,7 +230,11 @@ type Health struct {
 }
 
 func (g *Gateway) health() Health {
-	out := Health{Version: g.version, Uptime: time.Since(g.started).Round(time.Second).String(), Services: map[string]string{}}
+	out := Health{
+		Version:  g.version,
+		Uptime:   time.Since(g.started).Round(time.Second).String(),
+		Services: map[string]string{},
+	}
 	g.mu.RLock()
 	defer g.mu.RUnlock()
 	for _, s := range Services {

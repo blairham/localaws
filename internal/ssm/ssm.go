@@ -14,7 +14,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/kindstack-io/localaws/internal/awsproto"
+	"github.com/blairham/localaws/internal/awsproto"
 )
 
 // Service is the Parameter Store emulator.
@@ -102,14 +102,25 @@ func (s *Service) resolve(r *http.Request, ref string) (*parameter, *paramVersio
 	}
 	n, err := strconv.ParseInt(sel, 10, 64)
 	if err != nil {
-		return nil, nil, awsproto.Errorf(http.StatusBadRequest, "ParameterVersionLabelNotFound", "labels are not supported by localaws: %s", ref)
+		return nil, nil, awsproto.Errorf(
+			http.StatusBadRequest,
+			"ParameterVersionLabelNotFound",
+			"labels are not supported by localaws: %s",
+			ref,
+		)
 	}
 	for _, v := range p.history {
 		if v.Version == n {
 			return p, v, nil
 		}
 	}
-	return nil, nil, awsproto.Errorf(http.StatusBadRequest, "ParameterVersionNotFound", "Version %d of parameter %s not found.", n, name)
+	return nil, nil, awsproto.Errorf(
+		http.StatusBadRequest,
+		"ParameterVersionNotFound",
+		"Version %d of parameter %s not found.",
+		n,
+		name,
+	)
 }
 
 func view(p *parameter, v *paramVersion, selector string) map[string]any {
@@ -147,7 +158,11 @@ func (s *Service) putParameter(r *http.Request, body []byte) (any, error) {
 	defer s.mu.Unlock()
 	p, exists := s.params[key]
 	if exists && !in.Overwrite {
-		return nil, awsproto.Errorf(http.StatusBadRequest, "ParameterAlreadyExists", "The parameter already exists. To overwrite this value, set the overwrite option in the request to true.")
+		return nil, awsproto.Errorf(
+			http.StatusBadRequest,
+			"ParameterAlreadyExists",
+			"The parameter already exists. To overwrite this value, set the overwrite option in the request to true.",
+		)
 	}
 	if exists && len(in.Tags) > 0 {
 		return nil, awsproto.Validation("Invalid request: tags and overwrite can't be used together.")
@@ -173,7 +188,17 @@ func (s *Service) putParameter(r *http.Request, body []byte) (any, error) {
 	if in.Type == "SecureString" && in.KeyId == "" {
 		in.KeyId = "alias/aws/ssm"
 	}
-	v := &paramVersion{Type: in.Type, Value: in.Value, Description: in.Description, KeyID: in.KeyId, AllowedPattern: in.AllowedPattern, Tier: in.Tier, DataType: in.DataType, Version: prev + 1, Modified: time.Now()}
+	v := &paramVersion{
+		Type:           in.Type,
+		Value:          in.Value,
+		Description:    in.Description,
+		KeyID:          in.KeyId,
+		AllowedPattern: in.AllowedPattern,
+		Tier:           in.Tier,
+		DataType:       in.DataType,
+		Version:        prev + 1,
+		Modified:       time.Now(),
+	}
 	p.history = append(p.history, v)
 	return map[string]any{"Version": v.Version, "Tier": v.Tier}, nil
 }
@@ -234,7 +259,9 @@ func (s *Service) getParametersByPath(r *http.Request, body []byte) (any, error)
 		return nil, err
 	}
 	if !strings.HasPrefix(in.Path, "/") {
-		return nil, awsproto.Validation("The parameter doesn't meet the parameter name requirements. The parameter name must begin with a forward slash \"/\".")
+		return nil, awsproto.Validation(
+			"The parameter doesn't meet the parameter name requirements. The parameter name must begin with a forward slash \"/\".",
+		)
 	}
 	prefix := strings.TrimSuffix(in.Path, "/") + "/"
 	region := awsproto.Region(r)
@@ -305,7 +332,8 @@ func matchFilters(p *parameter, filters []filter) bool {
 			}
 			switch f.Option {
 			case "BeginsWith":
-				ok = ok || strings.HasPrefix(got, want) || strings.HasPrefix(strings.TrimPrefix(got, "/"), strings.TrimPrefix(want, "/"))
+				ok = ok || strings.HasPrefix(got, want) ||
+					strings.HasPrefix(strings.TrimPrefix(got, "/"), strings.TrimPrefix(want, "/"))
 			case "Contains":
 				ok = ok || strings.Contains(got, want)
 			case "Recursive", "OneLevel":
@@ -424,8 +452,15 @@ func (s *Service) describeParameters(r *http.Request, body []byte) (any, error) 
 		p := s.params[region+"|"+n]
 		v := p.latest()
 		m := map[string]any{
-			"Name": p.name, "ARN": p.arn(), "Type": v.Type, "Version": v.Version, "LastModifiedDate": epoch(v.Modified),
-			"LastModifiedUser": "arn:aws:iam::" + awsproto.AccountID + ":root", "Tier": v.Tier, "DataType": v.DataType, "Policies": []any{},
+			"Name":             p.name,
+			"ARN":              p.arn(),
+			"Type":             v.Type,
+			"Version":          v.Version,
+			"LastModifiedDate": epoch(v.Modified),
+			"LastModifiedUser": "arn:aws:iam::" + awsproto.AccountID + ":root",
+			"Tier":             v.Tier,
+			"DataType":         v.DataType,
+			"Policies":         []any{},
 		}
 		if v.Description != "" {
 			m["Description"] = v.Description

@@ -25,7 +25,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/kindstack-io/localaws/internal/gateway"
+	"github.com/blairham/localaws/internal/gateway"
 )
 
 // Version is set at build time.
@@ -158,7 +158,15 @@ func runStart(args []string) error {
 		return err
 	}
 	srv := &http.Server{Handler: gw, ReadHeaderTimeout: 30 * time.Second}
-	log.Info("localaws ready", "version", Version, "listen", ln.Addr().String(), "services", strings.Join(gw.Enabled(), ","))
+	log.Info(
+		"localaws ready",
+		"version",
+		Version,
+		"listen",
+		ln.Addr().String(),
+		"services",
+		strings.Join(gw.Enabled(), ","),
+	)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

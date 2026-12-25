@@ -1,4 +1,4 @@
-module github.com/kindstack-io/localaws
+module github.com/blairham/localaws
 
 go 1.27.5
 

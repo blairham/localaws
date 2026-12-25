@@ -13,7 +13,14 @@ import (
 	"sync"
 	"time"
 
-	"github.com/kindstack-io/localaws/internal/awsproto"
+	"github.com/blairham/localaws/internal/awsproto"
+)
+
+// Response members used by several operations.
+const (
+	keyVersionID     = "VersionId"
+	keyVersionStages = "VersionStages"
+	keyCreatedDate   = "CreatedDate"
 )
 
 // Service is the Secrets Manager emulator.
@@ -72,7 +79,11 @@ func New() *Service {
 }
 
 func notFound() error {
-	return awsproto.Errorf(http.StatusBadRequest, "ResourceNotFoundException", "Secrets Manager can't find the specified secret.")
+	return awsproto.Errorf(
+		http.StatusBadRequest,
+		"ResourceNotFoundException",
+		"Secrets Manager can't find the specified secret.",
+	)
 }
 
 func epoch(t time.Time) float64 { return float64(t.UnixMilli()) / 1000 }
@@ -100,7 +111,11 @@ func (s *Service) findLive(r *http.Request, id string) (*secret, error) {
 		return nil, err
 	}
 	if sec.deleted != nil {
-		return nil, awsproto.Errorf(http.StatusBadRequest, "InvalidRequestException", "You can't perform this operation on the secret because it was marked for deletion.")
+		return nil, awsproto.Errorf(
+			http.StatusBadRequest,
+			"InvalidRequestException",
+			"You can't perform this operation on the secret because it was marked for deletion.",
+		)
 	}
 	return sec, nil
 }
@@ -190,14 +205,32 @@ func (s *Service) createSecret(r *http.Request, body []byte) (any, error) {
 	defer s.mu.Unlock()
 	if existing, ok := s.secrets[region+"/"+in.Name]; ok {
 		if existing.deleted != nil {
-			return nil, awsproto.Errorf(http.StatusBadRequest, "InvalidRequestException", "You can't create this secret because a secret with this name is already scheduled for deletion.")
+			return nil, awsproto.Errorf(
+				http.StatusBadRequest,
+				"InvalidRequestException",
+				"You can't create this secret because a secret with this name is already scheduled for deletion.",
+			)
 		}
-		return nil, awsproto.Errorf(http.StatusBadRequest, "ResourceExistsException", "The operation failed because the secret %s already exists.", in.Name)
+		return nil, awsproto.Errorf(
+			http.StatusBadRequest,
+			"ResourceExistsException",
+			"The operation failed because the secret %s already exists.",
+			in.Name,
+		)
 	}
 	now := time.Now()
 	sec := &secret{
-		arn:  awsproto.ARN("secretsmanager", region, "secret:"+in.Name+"-"+awsproto.RandomString(6, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")),
-		name: in.Name, region: region, created: now, changed: now, tags: in.Tags, versions: map[string]*version{},
+		arn: awsproto.ARN(
+			"secretsmanager",
+			region,
+			"secret:"+in.Name+"-"+awsproto.RandomString(6, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"),
+		),
+		name:     in.Name,
+		region:   region,
+		created:  now,
+		changed:  now,
+		tags:     in.Tags,
+		versions: map[string]*version{},
 	}
 	if in.Description != nil {
 		sec.description = *in.Description
@@ -208,7 +241,7 @@ func (s *Service) createSecret(r *http.Request, body []byte) (any, error) {
 	out := map[string]any{"ARN": sec.arn, "Name": sec.name}
 	if in.SecretString != nil || in.SecretBinary != nil {
 		v := sec.addVersion(in.ClientRequestToken, in.SecretString, in.SecretBinary, nil)
-		out["VersionId"] = v.id
+		out[keyVersionID] = v.id
 	}
 	s.secrets[region+"/"+in.Name] = sec
 	return out, nil
@@ -229,10 +262,20 @@ func (s *Service) value(sec *secret, versionID, stage string) (map[string]any, e
 		v = sec.current()
 	}
 	if v == nil {
-		return nil, awsproto.Errorf(http.StatusBadRequest, "ResourceNotFoundException", "Secrets Manager can't find the specified secret value for staging label: AWSCURRENT")
+		return nil, awsproto.Errorf(
+			http.StatusBadRequest,
+			"ResourceNotFoundException",
+			"Secrets Manager can't find the specified secret value for staging label: AWSCURRENT",
+		)
 	}
 	sec.accessed = time.Now()
-	out := map[string]any{"ARN": sec.arn, "Name": sec.name, "VersionId": v.id, "VersionStages": v.stages, "CreatedDate": epoch(v.created)}
+	out := map[string]any{
+		"ARN":            sec.arn,
+		"Name":           sec.name,
+		keyVersionID:     v.id,
+		keyVersionStages: v.stages,
+		keyCreatedDate:   epoch(v.created),
+	}
 	if v.str != nil {
 		out["SecretString"] = *v.str
 	}
@@ -291,10 +334,10 @@ func (s *Service) putSecretValue(r *http.Request, body []byte) (any, error) {
 		return nil, err
 	}
 	if v, ok := sec.versions[in.ClientRequestToken]; ok && in.ClientRequestToken != "" {
-		return map[string]any{"ARN": sec.arn, "Name": sec.name, "VersionId": v.id, "VersionStages": v.stages}, nil
+		return map[string]any{"ARN": sec.arn, "Name": sec.name, keyVersionID: v.id, keyVersionStages: v.stages}, nil
 	}
 	v := sec.addVersion(in.ClientRequestToken, in.SecretString, in.SecretBinary, in.VersionStages)
-	return map[string]any{"ARN": sec.arn, "Name": sec.name, "VersionId": v.id, "VersionStages": v.stages}, nil
+	return map[string]any{"ARN": sec.arn, "Name": sec.name, keyVersionID: v.id, keyVersionStages: v.stages}, nil
 }
 
 func (s *Service) updateSecret(r *http.Request, body []byte) (any, error) {
@@ -317,7 +360,7 @@ func (s *Service) updateSecret(r *http.Request, body []byte) (any, error) {
 	sec.changed = time.Now()
 	out := map[string]any{"ARN": sec.arn, "Name": sec.name}
 	if in.SecretString != nil || in.SecretBinary != nil {
-		out["VersionId"] = sec.addVersion(in.ClientRequestToken, in.SecretString, in.SecretBinary, nil).id
+		out[keyVersionID] = sec.addVersion(in.ClientRequestToken, in.SecretString, in.SecretBinary, nil).id
 	}
 	return out, nil
 }
@@ -328,7 +371,7 @@ func (sec *secret) describe() map[string]any {
 		stages[id] = v.stages
 	}
 	out := map[string]any{
-		"ARN": sec.arn, "Name": sec.name, "CreatedDate": epoch(sec.created), "LastChangedDate": epoch(sec.changed),
+		"ARN": sec.arn, "Name": sec.name, keyCreatedDate: epoch(sec.created), "LastChangedDate": epoch(sec.changed),
 		"VersionIdsToStages": stages, "Tags": sec.tags, "RotationEnabled": false,
 	}
 	if sec.tags == nil {
@@ -451,7 +494,10 @@ func (s *Service) listSecretVersionIDs(r *http.Request, body []byte) (any, error
 	}
 	versions := []map[string]any{}
 	for _, v := range sec.versions {
-		versions = append(versions, map[string]any{"VersionId": v.id, "VersionStages": v.stages, "CreatedDate": epoch(v.created)})
+		versions = append(
+			versions,
+			map[string]any{keyVersionID: v.id, keyVersionStages: v.stages, keyCreatedDate: epoch(v.created)},
+		)
 	}
 	return map[string]any{"ARN": sec.arn, "Name": sec.name, "Versions": versions}, nil
 }

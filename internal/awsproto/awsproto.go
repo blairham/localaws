@@ -218,7 +218,10 @@ func (s *JSONService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", ct)
 	h, ok := s.Ops[op]
 	if !ok {
-		s.writeError(w, Errorf(http.StatusBadRequest, "UnknownOperationException", "operation %q is not supported by localaws", op))
+		s.writeError(
+			w,
+			Errorf(http.StatusBadRequest, "UnknownOperationException", "operation %q is not supported by localaws", op),
+		)
 		return
 	}
 	body, err := ReadBody(r)
@@ -307,7 +310,8 @@ func (s *QueryService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintf(&buf, `<%sResponse xmlns="%s">`, action, s.XMLNS)
 	if out != nil {
 		var inner bytes.Buffer
-		if err := xml.NewEncoder(&inner).EncodeElement(out, xml.StartElement{Name: xml.Name{Local: action + "Result"}}); err != nil {
+		if err := xml.NewEncoder(&inner).
+			EncodeElement(out, xml.StartElement{Name: xml.Name{Local: action + "Result"}}); err != nil {
 			s.writeError(w, err)
 			return
 		}
@@ -326,8 +330,17 @@ func (s *QueryService) writeError(w http.ResponseWriter, err error) {
 	}
 	w.Header().Set("Content-Type", "text/xml")
 	w.WriteHeader(e.Status)
-	fmt.Fprintf(w, `%s<ErrorResponse xmlns="%s"><Error><Type>%s</Type><Code>%s</Code><Message>%s</Message></Error><RequestId>%s</RequestId></ErrorResponse>`,
-		xml.Header, s.XMLNS, fault, e.Code, EscapeXML(e.Message), NewID())
+	// The status is already sent; a write that fails here has no one left to tell.
+	_, _ = fmt.Fprintf( //nolint:errcheck // see above
+		w,
+		`%s<ErrorResponse xmlns="%s"><Error><Type>%s</Type><Code>%s</Code><Message>%s</Message></Error><RequestId>%s</RequestId></ErrorResponse>`,
+		xml.Header,
+		s.XMLNS,
+		fault,
+		e.Code,
+		EscapeXML(e.Message),
+		NewID(),
+	)
 }
 
 // ParseForm parses a query-protocol request's parameters, which arrive in the

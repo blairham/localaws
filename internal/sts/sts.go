@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/kindstack-io/localaws/internal/awsproto"
+	"github.com/blairham/localaws/internal/awsproto"
 )
 
 const keyAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
@@ -73,9 +73,17 @@ func (s *Service) getCallerIdentity(r *http.Request) (any, error) {
 	arn, ok := s.sessions[awsproto.AccessKey(r)]
 	s.mu.Unlock()
 	if ok {
-		return result{UserID: "AROA" + awsproto.RandomString(17, keyAlphabet) + ":" + arn[strings.LastIndexByte(arn, '/')+1:], Account: awsproto.AccountID, Arn: arn}, nil
+		return result{
+			UserID:  "AROA" + awsproto.RandomString(17, keyAlphabet) + ":" + arn[strings.LastIndexByte(arn, '/')+1:],
+			Account: awsproto.AccountID,
+			Arn:     arn,
+		}, nil
 	}
-	return result{UserID: awsproto.AccountID, Account: awsproto.AccountID, Arn: "arn:aws:iam::" + awsproto.AccountID + ":root"}, nil
+	return result{
+		UserID:  awsproto.AccountID,
+		Account: awsproto.AccountID,
+		Arn:     "arn:aws:iam::" + awsproto.AccountID + ":root",
+	}, nil
 }
 
 func (s *Service) assumeRole(r *http.Request) (any, error) {
