@@ -7,7 +7,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
+	"fmt"
 	"math/big"
 	"sort"
 	"strings"
@@ -64,7 +64,9 @@ func (v *AV) UnmarshalJSON(b []byte) error {
 		return err
 	}
 	if len(raw) != 1 {
-		return errors.New("Supplied AttributeValue has more than one datatypes set, must contain exactly one of the supported datatypes")
+		return apiErrorf(
+			"Supplied AttributeValue has more than one datatypes set, must contain exactly one of the supported datatypes",
+		)
 	}
 	for k, val := range raw {
 		var err error
@@ -76,7 +78,7 @@ func (v *AV) UnmarshalJSON(b []byte) error {
 			if err = json.Unmarshal(val, v.N); err == nil {
 				var ok bool
 				if *v.N, ok = normNumber(*v.N); !ok {
-					return errors.New("A value provided cannot be converted into a number")
+					return apiErrorf("A value provided cannot be converted into a number")
 				}
 			}
 		case "B":
@@ -103,7 +105,7 @@ func (v *AV) UnmarshalJSON(b []byte) error {
 				for i, n := range v.NS {
 					var ok bool
 					if v.NS[i], ok = normNumber(n); !ok {
-						return errors.New("A value provided cannot be converted into a number")
+						return apiErrorf("A value provided cannot be converted into a number")
 					}
 				}
 			}
@@ -111,7 +113,7 @@ func (v *AV) UnmarshalJSON(b []byte) error {
 			v.BS = [][]byte{}
 			err = json.Unmarshal(val, &v.BS)
 		default:
-			return errors.New("Supplied AttributeValue is empty, must contain exactly one of the supported datatypes")
+			return apiErrorf("Supplied AttributeValue is empty, must contain exactly one of the supported datatypes")
 		}
 		if err != nil {
 			return err
@@ -378,4 +380,14 @@ func keyString(v *AV) string {
 		return "B:" + base64.StdEncoding.EncodeToString(v.B)
 	}
 	return ""
+}
+
+// apiError is a message DynamoDB returns to clients word for word (as a
+// ValidationException's message), so it keeps DynamoDB's capitalization.
+type apiError struct{ msg string }
+
+func (e *apiError) Error() string { return e.msg }
+
+func apiErrorf(format string, args ...any) error {
+	return &apiError{msg: fmt.Sprintf(format, args...)}
 }

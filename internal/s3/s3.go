@@ -25,7 +25,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/kindstack-io/localaws/internal/awsproto"
+	"github.com/blairham/localaws/internal/awsproto"
 )
 
 const xmlns = "http://s3.amazonaws.com/doc/2006-03-01/"
@@ -71,7 +71,17 @@ type part struct {
 func New() *Service { return &Service{buckets: map[string]*bucket{}} }
 
 // storedHeaders are the request headers an object keeps and returns.
-var storedHeaders = []string{"Content-Type", "Content-Encoding", "Content-Disposition", "Content-Language", "Cache-Control", "Expires", "X-Amz-Website-Redirect-Location", "X-Amz-Storage-Class", "X-Amz-Server-Side-Encryption"}
+var storedHeaders = []string{
+	"Content-Type",
+	"Content-Encoding",
+	"Content-Disposition",
+	"Content-Language",
+	"Cache-Control",
+	"Expires",
+	"X-Amz-Website-Redirect-Location",
+	"X-Amz-Storage-Class",
+	"X-Amz-Server-Side-Encryption",
+}
 
 // bucketSubresources are stored as put; the value is what GET answers before any PUT
 // (a document, or "!Code" for an error with that code).
@@ -144,7 +154,11 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case bucketName == "":
 		if r.Method != http.MethodGet {
-			err = s3err(http.StatusMethodNotAllowed, "MethodNotAllowed", "The specified method is not allowed against this resource.")
+			err = s3err(
+				http.StatusMethodNotAllowed,
+				"MethodNotAllowed",
+				"The specified method is not allowed against this resource.",
+			)
 			break
 		}
 		awsproto.SetOperation(r, "ListBuckets")
@@ -213,75 +227,26 @@ func (s *Service) serveBucket(w http.ResponseWriter, r *http.Request, name strin
 			return s.listObjects(w, name, q, false)
 		}
 	}
-	return s3err(http.StatusMethodNotAllowed, "MethodNotAllowed", "The specified method is not allowed against this resource.")
+	return s3err(
+		http.StatusMethodNotAllowed,
+		"MethodNotAllowed",
+		"The specified method is not allowed against this resource.",
+	)
 }
 
-func (s *Service) serveObject(w http.ResponseWriter, r *http.Request, bucketName, key string, q url.Values) *awsproto.Error {
+func (s *Service) serveObject(
+	w http.ResponseWriter,
+	r *http.Request,
+	bucketName, key string,
+	q url.Values,
+) *awsproto.Error {
 	switch r.Method {
 	case http.MethodPut:
-		switch {
-		case q.Has("uploadId"):
-			awsproto.SetOperation(r, "UploadPart")
-			return s.uploadPart(w, r, bucketName, key, q)
-		case q.Has("tagging"):
-			awsproto.SetOperation(r, "PutObjectTagging")
-			return s.putObjectTagging(r, bucketName, key)
-		case r.Header.Get("X-Amz-Copy-Source") != "":
-			awsproto.SetOperation(r, "CopyObject")
-			return s.copyObject(w, r, bucketName, key)
-		default:
-			awsproto.SetOperation(r, "PutObject")
-			return s.putObject(w, r, bucketName, key)
-		}
+		return s.putObjectRoute(w, r, bucketName, key, q)
 	case http.MethodGet, http.MethodHead:
-		switch {
-		case q.Has("uploadId"):
-			awsproto.SetOperation(r, "ListParts")
-			return s.listParts(w, bucketName, key, q.Get("uploadId"))
-		case q.Has("tagging"):
-			awsproto.SetOperation(r, "GetObjectTagging")
-			return s.getObjectTagging(w, bucketName, key)
-		case q.Has("acl"):
-			awsproto.SetOperation(r, "GetObjectAcl")
-			_, err := s.object(bucketName, key)
-			if err == nil {
-				_, _ = w.Write([]byte(xml.Header + bucketSubresources["acl"]))
-			}
-			return err
-		}
-		if r.Method == http.MethodHead {
-			awsproto.SetOperation(r, "HeadObject")
-		} else {
-			awsproto.SetOperation(r, "GetObject")
-		}
-		return s.getObject(w, r, bucketName, key)
+		return s.getObjectRoute(w, r, bucketName, key, q)
 	case http.MethodDelete:
-		if q.Has("uploadId") {
-			awsproto.SetOperation(r, "AbortMultipartUpload")
-			return s.abortUpload(w, bucketName, q.Get("uploadId"))
-		}
-		if q.Has("tagging") {
-			awsproto.SetOperation(r, "DeleteObjectTagging")
-			s.mu.Lock()
-			defer s.mu.Unlock()
-			if b, ok := s.buckets[bucketName]; ok {
-				if o, ok := b.objects[key]; ok {
-					o.tagging = nil
-				}
-			}
-			w.WriteHeader(http.StatusNoContent)
-			return nil
-		}
-		awsproto.SetOperation(r, "DeleteObject")
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		b, ok := s.buckets[bucketName]
-		if !ok {
-			return noSuchBucket(bucketName)
-		}
-		delete(b.objects, key)
-		w.WriteHeader(http.StatusNoContent)
-		return nil
+		return s.deleteObjectRoute(w, r, bucketName, key, q)
 	case http.MethodPost:
 		if q.Has("uploads") {
 			awsproto.SetOperation(r, "CreateMultipartUpload")
@@ -292,7 +257,96 @@ func (s *Service) serveObject(w http.ResponseWriter, r *http.Request, bucketName
 			return s.completeUpload(w, r, bucketName, key, q.Get("uploadId"))
 		}
 	}
-	return s3err(http.StatusMethodNotAllowed, "MethodNotAllowed", "The specified method is not allowed against this resource.")
+	return methodNotAllowed()
+}
+
+func methodNotAllowed() *awsproto.Error {
+	return s3err(
+		http.StatusMethodNotAllowed,
+		"MethodNotAllowed",
+		"The specified method is not allowed against this resource.",
+	)
+}
+
+func (s *Service) putObjectRoute(
+	w http.ResponseWriter,
+	r *http.Request,
+	bucketName, key string,
+	q url.Values,
+) *awsproto.Error {
+	switch {
+	case q.Has("uploadId"):
+		awsproto.SetOperation(r, "UploadPart")
+		return s.uploadPart(w, r, bucketName, q)
+	case q.Has("tagging"):
+		awsproto.SetOperation(r, "PutObjectTagging")
+		return s.putObjectTagging(r, bucketName, key)
+	case r.Header.Get("X-Amz-Copy-Source") != "":
+		awsproto.SetOperation(r, "CopyObject")
+		return s.copyObject(w, r, bucketName, key)
+	default:
+		awsproto.SetOperation(r, "PutObject")
+		return s.putObject(w, r, bucketName, key)
+	}
+}
+
+func (s *Service) getObjectRoute(
+	w http.ResponseWriter,
+	r *http.Request,
+	bucketName, key string,
+	q url.Values,
+) *awsproto.Error {
+	switch {
+	case q.Has("uploadId"):
+		awsproto.SetOperation(r, "ListParts")
+		return s.listParts(w, bucketName, key, q.Get("uploadId"))
+	case q.Has("tagging"):
+		awsproto.SetOperation(r, "GetObjectTagging")
+		return s.getObjectTagging(w, bucketName, key)
+	case q.Has("acl"):
+		awsproto.SetOperation(r, "GetObjectAcl")
+		_, err := s.object(bucketName, key)
+		if err == nil {
+			// The status is already sent; a write that fails here has no one left to tell.
+			_, _ = w.Write([]byte(xml.Header + bucketSubresources["acl"])) //nolint:errcheck // see above
+		}
+		return err
+	case r.Method == http.MethodHead:
+		awsproto.SetOperation(r, "HeadObject")
+	default:
+		awsproto.SetOperation(r, "GetObject")
+	}
+	return s.getObject(w, r, bucketName, key)
+}
+
+func (s *Service) deleteObjectRoute(
+	w http.ResponseWriter,
+	r *http.Request,
+	bucketName, key string,
+	q url.Values,
+) *awsproto.Error {
+	if q.Has("uploadId") {
+		awsproto.SetOperation(r, "AbortMultipartUpload")
+		return s.abortUpload(w, bucketName, q.Get("uploadId"))
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	b, ok := s.buckets[bucketName]
+	if q.Has("tagging") {
+		awsproto.SetOperation(r, "DeleteObjectTagging")
+		if o, found := b.objects[key]; ok && found {
+			o.tagging = nil
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return nil
+	}
+	awsproto.SetOperation(r, "DeleteObject")
+	if !ok {
+		return noSuchBucket(bucketName)
+	}
+	delete(b.objects, key)
+	w.WriteHeader(http.StatusNoContent)
+	return nil
 }
 
 // ---- buckets ----
@@ -324,9 +378,20 @@ func (s *Service) createBucket(w http.ResponseWriter, r *http.Request, name stri
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, ok := s.buckets[name]; ok {
-		return s3err(http.StatusConflict, "BucketAlreadyOwnedByYou", "Your previous request to create the named bucket succeeded and you already own it.")
+		return s3err(
+			http.StatusConflict,
+			"BucketAlreadyOwnedByYou",
+			"Your previous request to create the named bucket succeeded and you already own it.",
+		)
 	}
-	s.buckets[name] = &bucket{name: name, region: region, created: time.Now().UTC(), objects: map[string]*object{}, uploads: map[string]*upload{}, subresources: map[string][]byte{}}
+	s.buckets[name] = &bucket{
+		name:         name,
+		region:       region,
+		created:      time.Now().UTC(),
+		objects:      map[string]*object{},
+		uploads:      map[string]*upload{},
+		subresources: map[string][]byte{},
+	}
 	w.Header().Set("Location", "/"+name)
 	return nil
 }
@@ -428,7 +493,11 @@ func (s *Service) bucketSubresource(w http.ResponseWriter, r *http.Request, name
 		_, _ = w.Write([]byte(xml.Header + def))
 		return nil
 	}
-	return s3err(http.StatusMethodNotAllowed, "MethodNotAllowed", "The specified method is not allowed against this resource.")
+	return s3err(
+		http.StatusMethodNotAllowed,
+		"MethodNotAllowed",
+		"The specified method is not allowed against this resource.",
+	)
 }
 
 // ---- objects ----
@@ -507,7 +576,11 @@ func (s *Service) putObject(w http.ResponseWriter, r *http.Request, bucketName, 
 	}
 	if r.Header.Get("If-None-Match") == "*" {
 		if _, exists := b.objects[key]; exists {
-			return s3err(http.StatusPreconditionFailed, "PreconditionFailed", "At least one of the pre-conditions you specified did not hold")
+			return s3err(
+				http.StatusPreconditionFailed,
+				"PreconditionFailed",
+				"At least one of the pre-conditions you specified did not hold",
+			)
 		}
 	}
 	b.objects[key] = o
@@ -555,7 +628,11 @@ func (s *Service) getObject(w http.ResponseWriter, r *http.Request, bucketName, 
 		return err
 	}
 	if m := r.Header.Get("If-Match"); m != "" && m != o.etag && m != "*" {
-		return s3err(http.StatusPreconditionFailed, "PreconditionFailed", "At least one of the pre-conditions you specified did not hold")
+		return s3err(
+			http.StatusPreconditionFailed,
+			"PreconditionFailed",
+			"At least one of the pre-conditions you specified did not hold",
+		)
 	}
 	h := w.Header()
 	for name, v := range o.header {
@@ -574,7 +651,10 @@ func (s *Service) getObject(w http.ResponseWriter, r *http.Request, bucketName, 
 		w.WriteHeader(http.StatusNotModified)
 		return nil
 	}
-	if ims, perr := http.ParseTime(r.Header.Get("If-Modified-Since")); perr == nil && !o.lastModified.Truncate(time.Second).After(ims) {
+	if ims, perr := http.ParseTime(
+		r.Header.Get("If-Modified-Since"),
+	); perr == nil &&
+		!o.lastModified.Truncate(time.Second).After(ims) {
 		w.WriteHeader(http.StatusNotModified)
 		return nil
 	}
@@ -841,7 +921,10 @@ func (s *Service) listObjectVersions(w http.ResponseWriter, bucketName string, q
 	}
 	for k, o := range b.objects {
 		if strings.HasPrefix(k, prefix) {
-			out.Versions = append(out.Versions, version{k, "null", true, isoTime(o.lastModified), o.etag, len(o.data), "STANDARD"})
+			out.Versions = append(
+				out.Versions,
+				version{k, "null", true, isoTime(o.lastModified), o.etag, len(o.data), "STANDARD"},
+			)
 		}
 	}
 	s.mu.RUnlock()
@@ -915,7 +998,13 @@ func (s *Service) getObjectTagging(w http.ResponseWriter, bucketName, key string
 // ---- multipart uploads ----
 
 func (s *Service) createUpload(w http.ResponseWriter, r *http.Request, bucketName, key string) *awsproto.Error {
-	u := &upload{key: key, id: awsproto.RandomString(32, "abcdefghijklmnopqrstuvwxyz0123456789"), header: objectHeaders(r), created: time.Now().UTC(), parts: map[int]*part{}}
+	u := &upload{
+		key:     key,
+		id:      awsproto.RandomString(32, "abcdefghijklmnopqrstuvwxyz0123456789"),
+		header:  objectHeaders(r),
+		created: time.Now().UTC(),
+		parts:   map[int]*part{},
+	}
 	s.mu.Lock()
 	b, ok := s.buckets[bucketName]
 	if !ok {
@@ -946,10 +1035,19 @@ func (s *Service) findUpload(bucketName, id string) (*upload, *awsproto.Error) {
 	return u, nil
 }
 
-func (s *Service) uploadPart(w http.ResponseWriter, r *http.Request, bucketName, key string, q url.Values) *awsproto.Error {
+func (s *Service) uploadPart(
+	w http.ResponseWriter,
+	r *http.Request,
+	bucketName string,
+	q url.Values,
+) *awsproto.Error {
 	n, err := strconv.Atoi(q.Get("partNumber"))
 	if err != nil || n < 1 || n > 10000 {
-		return s3err(http.StatusBadRequest, "InvalidArgument", "Part number must be an integer between 1 and 10000, inclusive")
+		return s3err(
+			http.StatusBadRequest,
+			"InvalidArgument",
+			"Part number must be an integer between 1 and 10000, inclusive",
+		)
 	}
 	var data []byte
 	if src := r.Header.Get("X-Amz-Copy-Source"); src != "" {

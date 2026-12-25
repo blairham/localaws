@@ -18,8 +18,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/kindstack-io/localaws/internal/awsproto"
-	"github.com/kindstack-io/localaws/internal/sqs"
+	"github.com/blairham/localaws/internal/awsproto"
+	"github.com/blairham/localaws/internal/sqs"
 )
 
 // Service is the SNS emulator.
@@ -48,7 +48,12 @@ type subscription struct {
 
 // New returns an SNS emulator that delivers to queues in q.
 func New(q *sqs.Service) *Service {
-	s := &Service{sqs: q, client: &http.Client{Timeout: 10 * time.Second}, topics: map[string]*topic{}, subs: map[string]*subscription{}}
+	s := &Service{
+		sqs:    q,
+		client: &http.Client{Timeout: 10 * time.Second},
+		topics: map[string]*topic{},
+		subs:   map[string]*subscription{},
+	}
 	s.QueryService = awsproto.QueryService{
 		XMLNS: "http://sns.amazonaws.com/doc/2010-03-31/",
 		Ops: map[string]awsproto.QueryOp{
@@ -118,7 +123,9 @@ func (s *Service) createTopic(r *http.Request) (any, error) {
 	}
 	attrs := mapParam(r, "Attributes")
 	if strings.HasSuffix(name, ".fifo") != (attrs["FifoTopic"] == "true") {
-		return nil, invalidParam("Invalid parameter: Fifo Topic names must end with .fifo and must be made up of only uppercase and lowercase ASCII letters, numbers, underscores, and hyphens, and must be between 1 and 256 characters long.")
+		return nil, invalidParam(
+			"Invalid parameter: Fifo Topic names must end with .fifo and must be made up of only uppercase and lowercase ASCII letters, numbers, underscores, and hyphens, and must be between 1 and 256 characters long.",
+		)
 	}
 	arn := awsproto.ARN("sns", awsproto.Region(r), name)
 	s.mu.Lock()
@@ -234,7 +241,13 @@ func (s *Service) subscribe(r *http.Request) (any, error) {
 			}{sub.arn}, nil
 		}
 	}
-	sub := &subscription{arn: topicARN + ":" + awsproto.NewID(), topicARN: topicARN, protocol: protocol, endpoint: endpoint, attributes: map[string]string{}}
+	sub := &subscription{
+		arn:        topicARN + ":" + awsproto.NewID(),
+		topicARN:   topicARN,
+		protocol:   protocol,
+		endpoint:   endpoint,
+		attributes: map[string]string{},
+	}
 	for k, v := range attrs {
 		sub.attributes[k] = v
 	}
@@ -286,7 +299,10 @@ func (s *Service) listSubscriptions(r *http.Request) (any, error) {
 	}
 	for _, sub := range s.subs {
 		if topicARN == "" || sub.topicARN == topicARN {
-			out.Subscriptions = append(out.Subscriptions, member{sub.arn, awsproto.AccountID, sub.protocol, sub.endpoint, sub.topicARN})
+			out.Subscriptions = append(
+				out.Subscriptions,
+				member{sub.arn, awsproto.AccountID, sub.protocol, sub.endpoint, sub.topicARN},
+			)
 		}
 	}
 	s.mu.Unlock()
@@ -422,8 +438,12 @@ func (s *Service) publish(r *http.Request) (any, error) {
 		}{awsproto.NewID()}, nil
 	}
 	in := publishInput{
-		topicARN: arn, message: r.Form.Get("Message"), subject: r.Form.Get("Subject"), structure: r.Form.Get("MessageStructure"),
-		groupID: r.Form.Get("MessageGroupId"), dedupID: r.Form.Get("MessageDeduplicationId"),
+		topicARN:   arn,
+		message:    r.Form.Get("Message"),
+		subject:    r.Form.Get("Subject"),
+		structure:  r.Form.Get("MessageStructure"),
+		groupID:    r.Form.Get("MessageGroupId"),
+		dedupID:    r.Form.Get("MessageDeduplicationId"),
 		attributes: messageAttributes(r.Form, "MessageAttributes.entry"),
 	}
 	id, seq, err := s.deliver(in)
@@ -517,7 +537,9 @@ func (s *Service) deliver(in publishInput) (string, string, error) {
 			return "", "", invalidParam("Invalid parameter: The MessageGroupId parameter is required for FIFO topics")
 		}
 		if in.dedupID == "" && !contentDedup {
-			return "", "", invalidParam("Invalid parameter: The topic should either have ContentBasedDeduplication enabled or MessageDeduplicationId provided explicitly")
+			return "", "", invalidParam(
+				"Invalid parameter: The topic should either have ContentBasedDeduplication enabled or MessageDeduplicationId provided explicitly",
+			)
 		}
 		seq = strconv.FormatInt(time.Now().UnixNano(), 10)
 	}

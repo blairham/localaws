@@ -64,7 +64,7 @@ func lex(s string) ([]token, error) {
 			toks = append(toks, token{tPunct, string(c)})
 			i++
 		default:
-			return nil, fmt.Errorf("Invalid expression: Syntax error; token: %q", string(c))
+			return nil, apiErrorf("Invalid expression: Syntax error; token: %q", string(c))
 		}
 	}
 	return append(toks, token{kind: tEOF}), nil
@@ -86,7 +86,13 @@ func newParser(expr string, names map[string]string, values map[string]*AV) (*pa
 	if err != nil {
 		return nil, err
 	}
-	return &parser{toks: toks, names: names, values: values, usedNames: map[string]bool{}, usedValues: map[string]bool{}}, nil
+	return &parser{
+		toks:       toks,
+		names:      names,
+		values:     values,
+		usedNames:  map[string]bool{},
+		usedValues: map[string]bool{},
+	}, nil
 }
 
 func (p *parser) peek() token { return p.toks[p.pos] }
@@ -119,9 +125,9 @@ func (p *parser) expectPunct(s string) error {
 func (p *parser) syntaxError() error {
 	t := p.peek()
 	if t.kind == tEOF {
-		return fmt.Errorf("Invalid expression: Syntax error; token: \"<EOF>\"")
+		return apiErrorf("Invalid expression: Syntax error; token: \"<EOF>\"")
 	}
-	return fmt.Errorf("Invalid expression: Syntax error; token: %q", t.text)
+	return apiErrorf("Invalid expression: Syntax error; token: %q", t.text)
 }
 
 func (p *parser) done() error {
@@ -162,7 +168,10 @@ func (p *parser) pathName() (string, error) {
 	case tName:
 		n, ok := p.names[t.text]
 		if !ok {
-			return "", fmt.Errorf("Invalid expression: An expression attribute name used in the document path is not defined; attribute name: %s", t.text)
+			return "", apiErrorf(
+				"Invalid expression: An expression attribute name used in the document path is not defined; attribute name: %s",
+				t.text,
+			)
 		}
 		p.usedNames[t.text] = true
 		return n, nil
@@ -209,18 +218,24 @@ type operand interface {
 	eval(it Item) (*AV, error)
 }
 
-type pathOperand struct{ p path }
-type valueOperand struct{ v *AV }
-type sizeOperand struct{ arg operand }
-type ifNotExistsOperand struct {
-	p   path
-	def operand
-}
-type listAppendOperand struct{ a, b operand }
-type arithOperand struct {
-	op   string
-	a, b operand
-}
+type (
+	pathOperand        struct{ p path }
+	valueOperand       struct{ v *AV }
+	sizeOperand        struct{ arg operand }
+	ifNotExistsOperand struct {
+		def operand
+		p   path
+	}
+)
+
+type (
+	listAppendOperand struct{ a, b operand }
+	arithOperand      struct {
+		a  operand
+		b  operand
+		op string
+	}
+)
 
 func (o pathOperand) eval(it Item) (*AV, error) { return getPath(it, o.p), nil }
 func (o valueOperand) eval(Item) (*AV, error)   { return o.v, nil }
@@ -269,7 +284,10 @@ func (o listAppendOperand) eval(it Item) (*AV, error) {
 		return nil, err
 	}
 	if a.Type() != "L" || b.Type() != "L" {
-		return nil, fmt.Errorf("Invalid UpdateExpression: Incorrect operand type for operator or function; operator or function: list_append, operand type: %s", a.Type()+b.Type())
+		return nil, apiErrorf(
+			"Invalid UpdateExpression: Incorrect operand type for operator or function; operator or function: list_append, operand type: %s",
+			a.Type()+b.Type(),
+		)
 	}
 	out := make([]*AV, 0, len(a.L)+len(b.L))
 	for _, x := range append(append([]*AV{}, a.L...), b.L...) {
@@ -288,10 +306,10 @@ func (o arithOperand) eval(it Item) (*AV, error) {
 		return nil, err
 	}
 	if a == nil || b == nil {
-		return nil, fmt.Errorf("The provided expression refers to an attribute that does not exist in the item")
+		return nil, apiErrorf("The provided expression refers to an attribute that does not exist in the item")
 	}
 	if a.Type() != "N" || b.Type() != "N" {
-		return nil, fmt.Errorf("An operand in the update expression has an incorrect data type")
+		return nil, apiErrorf("An operand in the update expression has an incorrect data type")
 	}
 	x, _ := parseNum(*a.N)
 	y, _ := parseNum(*b.N)
@@ -308,7 +326,10 @@ func (p *parser) parseOperand() (operand, error) {
 		p.next()
 		v, ok := p.values[t.text]
 		if !ok {
-			return nil, fmt.Errorf("Invalid expression: An expression attribute value used in expression is not defined; attribute value: %s", t.text)
+			return nil, apiErrorf(
+				"Invalid expression: An expression attribute value used in expression is not defined; attribute value: %s",
+				t.text,
+			)
 		}
 		p.usedValues[t.text] = true
 		return valueOperand{v}, nil
@@ -336,18 +357,25 @@ type condition interface {
 	eval(it Item) bool
 }
 
-type andCond struct{ a, b condition }
-type orCond struct{ a, b condition }
-type notCond struct{ c condition }
-type cmpCond struct {
-	op   string
-	a, b operand
-}
-type betweenCond struct{ v, lo, hi operand }
-type inCond struct {
-	v    operand
-	list []operand
-}
+type (
+	andCond struct{ a, b condition }
+	orCond  struct{ a, b condition }
+	notCond struct{ c condition }
+	cmpCond struct {
+		a  operand
+		b  operand
+		op string
+	}
+)
+
+type (
+	betweenCond struct{ v, lo, hi operand }
+	inCond      struct {
+		v    operand
+		list []operand
+	}
+)
+
 type funcCond struct {
 	name string
 	args []operand
@@ -511,7 +539,13 @@ func (p *parser) parseNot() (condition, error) {
 	return p.parsePrimary()
 }
 
-var condFuncs = map[string]int{"attribute_exists": 1, "attribute_not_exists": 1, "attribute_type": 2, "begins_with": 2, "contains": 2}
+var condFuncs = map[string]int{
+	"attribute_exists":     1,
+	"attribute_not_exists": 1,
+	"attribute_type":       2,
+	"begins_with":          2,
+	"contains":             2,
+}
 
 func (p *parser) parsePrimary() (condition, error) {
 	if p.isPunct("(") {
@@ -601,7 +635,7 @@ func (p *parser) parsePrimary() (condition, error) {
 			if err != nil {
 				return nil, err
 			}
-			return cmpCond{t.text, left, right}, nil
+			return cmpCond{op: t.text, a: left, b: right}, nil
 		}
 	}
 	return nil, p.syntaxError()
@@ -653,7 +687,7 @@ func (p *parser) parseSetValue() (operand, error) {
 		if err != nil {
 			return nil, err
 		}
-		return arithOperand{op, left, right}, nil
+		return arithOperand{op: op, a: left, b: right}, nil
 	}
 	return left, nil
 }
@@ -676,7 +710,7 @@ func (p *parser) parseSetOperand() (operand, error) {
 			if err != nil {
 				return nil, err
 			}
-			return ifNotExistsOperand{pa, def}, p.expectPunct(")")
+			return ifNotExistsOperand{p: pa, def: def}, p.expectPunct(")")
 		case "list_append":
 			p.next()
 			p.next()
@@ -712,7 +746,10 @@ func parseUpdateExpr(expr string, names map[string]string, values map[string]*AV
 		}
 		clause := strings.ToUpper(t.text)
 		if seen[clause] {
-			return nil, fmt.Errorf("Invalid UpdateExpression: The \"%s\" section can only be used once in an update expression;", clause)
+			return nil, apiErrorf(
+				"Invalid UpdateExpression: The \"%s\" section can only be used once in an update expression;",
+				clause,
+			)
 		}
 		seen[clause] = true
 		for {
@@ -743,7 +780,7 @@ func parseUpdateExpr(expr string, names map[string]string, values map[string]*AV
 					u.deletes = append(u.deletes, addAction{pa, v})
 				}
 			default:
-				return nil, fmt.Errorf("Invalid UpdateExpression: Syntax error; token: %q", t.text)
+				return nil, apiErrorf("Invalid UpdateExpression: Syntax error; token: %q", t.text)
 			}
 			if !p.isPunct(",") {
 				break
@@ -752,7 +789,7 @@ func parseUpdateExpr(expr string, names map[string]string, values map[string]*AV
 		}
 	}
 	if len(seen) == 0 {
-		return nil, fmt.Errorf("Invalid UpdateExpression: The expression can not be empty;")
+		return nil, apiErrorf("Invalid UpdateExpression: The expression can not be empty;")
 	}
 	return u, nil
 }
@@ -772,7 +809,7 @@ func (u *updateExpr) apply(it Item) error {
 			return err
 		}
 		if v == nil {
-			return fmt.Errorf("The provided expression refers to an attribute that does not exist in the item")
+			return apiErrorf("The provided expression refers to an attribute that does not exist in the item")
 		}
 		sets = append(sets, pending{s.p, v.clone()})
 	}
@@ -801,7 +838,10 @@ func (u *updateExpr) apply(it Item) error {
 		case cur.Type() == v.Type() && (v.SS != nil || v.NS != nil || v.BS != nil):
 			next = setUnion(cur, v)
 		default:
-			return fmt.Errorf("Invalid UpdateExpression: Incorrect operand type for operator or function; operator: ADD, operand type: %s", v.Type())
+			return apiErrorf(
+				"Invalid UpdateExpression: Incorrect operand type for operator or function; operator: ADD, operand type: %s",
+				v.Type(),
+			)
 		}
 		if err := setPath(it, a.p, next); err != nil {
 			return err
@@ -817,7 +857,10 @@ func (u *updateExpr) apply(it Item) error {
 			continue
 		}
 		if cur.Type() != v.Type() {
-			return fmt.Errorf("Invalid UpdateExpression: Incorrect operand type for operator or function; operator: DELETE, operand type: %s", v.Type())
+			return apiErrorf(
+				"Invalid UpdateExpression: Incorrect operand type for operator or function; operator: DELETE, operand type: %s",
+				v.Type(),
+			)
 		}
 		next := setDifference(cur, v)
 		if next == nil {
@@ -1022,7 +1065,7 @@ func setPath(it Item, pa path, v *AV) error {
 	}
 	parent := getPath(it, pa[:len(pa)-1])
 	last := pa[len(pa)-1]
-	invalid := fmt.Errorf("The document path provided in the update expression is invalid for update")
+	invalid := apiErrorf("The document path provided in the update expression is invalid for update")
 	if parent == nil {
 		return invalid
 	}

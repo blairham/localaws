@@ -21,8 +21,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/kindstack-io/localaws/internal/awsproto"
+	"github.com/blairham/localaws/internal/awsproto"
 )
+
+const codeMissingParameter = "MissingParameter"
 
 // Service is the SQS emulator.
 type Service struct {
@@ -109,7 +111,13 @@ func New() *Service {
 }
 
 func errNoQueue() error {
-	return &awsproto.Error{Status: http.StatusBadRequest, Code: "QueueDoesNotExist", Message: "The specified queue does not exist.", Sender: true, QueryCode: "AWS.SimpleQueueService.NonExistentQueue"}
+	return &awsproto.Error{
+		Status:    http.StatusBadRequest,
+		Code:      "QueueDoesNotExist",
+		Message:   "The specified queue does not exist.",
+		Sender:    true,
+		QueryCode: "AWS.SimpleQueueService.NonExistentQueue",
+	}
 }
 
 func errInvalid(format string, args ...any) error {
@@ -163,7 +171,12 @@ func (q *queue) intAttr(name string) int {
 func validateAttributes(attrs map[string]string) error {
 	for k, v := range attrs {
 		switch k {
-		case "VisibilityTimeout", "DelaySeconds", "MaximumMessageSize", "MessageRetentionPeriod", "ReceiveMessageWaitTimeSeconds", "KmsDataKeyReusePeriodSeconds":
+		case "VisibilityTimeout",
+			"DelaySeconds",
+			"MaximumMessageSize",
+			"MessageRetentionPeriod",
+			"ReceiveMessageWaitTimeSeconds",
+			"KmsDataKeyReusePeriodSeconds":
 			if _, err := strconv.Atoi(v); err != nil {
 				return errInvalid("Invalid value for the parameter %s.", k)
 			}
@@ -193,7 +206,9 @@ func (s *Service) createQueue(r *http.Request, body []byte) (any, error) {
 	}
 	fifo := strings.HasSuffix(in.QueueName, ".fifo")
 	if (in.Attributes["FifoQueue"] == "true") != fifo {
-		return nil, errInvalid("The name of a FIFO queue can only include alphanumeric characters, hyphens, or underscores, must end with .fifo suffix")
+		return nil, errInvalid(
+			"The name of a FIFO queue can only include alphanumeric characters, hyphens, or underscores, must end with .fifo suffix",
+		)
 	}
 	if err := validateAttributes(in.Attributes); err != nil {
 		return nil, err
@@ -205,13 +220,28 @@ func (s *Service) createQueue(r *http.Request, body []byte) (any, error) {
 	if q, ok := s.queues[key]; ok {
 		for k, v := range in.Attributes {
 			if q.attributes[k] != v {
-				return nil, &awsproto.Error{Status: http.StatusBadRequest, Code: "QueueNameExists", Message: "A queue already exists with the same name and a different value for attribute " + k, Sender: true, QueryCode: "QueueAlreadyExists"}
+				return nil, &awsproto.Error{
+					Status:    http.StatusBadRequest,
+					Code:      "QueueNameExists",
+					Message:   "A queue already exists with the same name and a different value for attribute " + k,
+					Sender:    true,
+					QueryCode: "QueueAlreadyExists",
+				}
 			}
 		}
 		return map[string]string{"QueueUrl": queueURL(r, q)}, nil
 	}
 	now := time.Now()
-	q := &queue{name: in.QueueName, region: region, arn: awsproto.ARN("sqs", region, in.QueueName), attributes: map[string]string{}, tags: map[string]string{}, created: now, modified: now, dedup: map[string]time.Time{}}
+	q := &queue{
+		name:       in.QueueName,
+		region:     region,
+		arn:        awsproto.ARN("sqs", region, in.QueueName),
+		attributes: map[string]string{},
+		tags:       map[string]string{},
+		created:    now,
+		modified:   now,
+		dedup:      map[string]time.Time{},
+	}
 	for k, v := range defaultAttributes {
 		q.attributes[k] = v
 	}
@@ -450,7 +480,7 @@ func (q *queue) counts(now time.Time) (visible, inflight, delayed int) {
 			visible++
 		}
 	}
-	return
+	return visible, inflight, delayed
 }
 
 // expire drops messages older than the retention period, and stale FIFO deduplication IDs.
@@ -492,14 +522,30 @@ type sendOutput struct {
 // enqueue adds a message to q. It is called with s.mu held.
 func (s *Service) enqueue(q *queue, in sendInput) (sendOutput, error) {
 	if in.MessageBody == "" {
-		return sendOutput{}, &awsproto.Error{Status: http.StatusBadRequest, Code: "MissingParameter", Message: "The request must contain the parameter MessageBody.", Sender: true, QueryCode: "MissingParameter"}
+		return sendOutput{}, &awsproto.Error{
+			Status:    http.StatusBadRequest,
+			Code:      codeMissingParameter,
+			Message:   "The request must contain the parameter MessageBody.",
+			Sender:    true,
+			QueryCode: codeMissingParameter,
+		}
 	}
 	if len(in.MessageBody) > q.intAttr("MaximumMessageSize") {
-		return sendOutput{}, errInvalid("One or more parameters are invalid. Reason: Message must be shorter than %s bytes.", q.attributes["MaximumMessageSize"])
+		return sendOutput{}, errInvalid(
+			"One or more parameters are invalid. Reason: Message must be shorter than %s bytes.",
+			q.attributes["MaximumMessageSize"],
+		)
 	}
 	now := time.Now()
 	q.expire(now)
-	m := &message{ID: awsproto.NewID(), Body: in.MessageBody, MD5OfBody: md5Hex([]byte(in.MessageBody)), Attributes: in.MessageAttributes, SystemAttributes: in.MessageSystemAttributes, sent: now}
+	m := &message{
+		ID:               awsproto.NewID(),
+		Body:             in.MessageBody,
+		MD5OfBody:        md5Hex([]byte(in.MessageBody)),
+		Attributes:       in.MessageAttributes,
+		SystemAttributes: in.MessageSystemAttributes,
+		sent:             now,
+	}
 	if len(in.MessageAttributes) > 0 {
 		m.MD5OfAttributes = attributesMD5(in.MessageAttributes)
 	}
@@ -510,12 +556,20 @@ func (s *Service) enqueue(q *queue, in sendInput) (sendOutput, error) {
 	out := sendOutput{Id: in.Id, MessageId: m.ID, MD5OfMessageBody: m.MD5OfBody, MD5OfMessageAttributes: m.MD5OfAttributes}
 	if q.isFIFO() {
 		if in.MessageGroupId == "" {
-			return sendOutput{}, &awsproto.Error{Status: http.StatusBadRequest, Code: "MissingParameter", Message: "The request must contain the parameter MessageGroupId.", Sender: true, QueryCode: "MissingParameter"}
+			return sendOutput{}, &awsproto.Error{
+				Status:    http.StatusBadRequest,
+				Code:      codeMissingParameter,
+				Message:   "The request must contain the parameter MessageGroupId.",
+				Sender:    true,
+				QueryCode: codeMissingParameter,
+			}
 		}
 		dedup := in.MessageDeduplicationId
 		if dedup == "" {
 			if q.attributes["ContentBasedDeduplication"] != "true" {
-				return sendOutput{}, errInvalid("The queue should either have ContentBasedDeduplication enabled or MessageDeduplicationId provided explicitly")
+				return sendOutput{}, errInvalid(
+					"The queue should either have ContentBasedDeduplication enabled or MessageDeduplicationId provided explicitly",
+				)
 			}
 			dedup = sha256Hex(in.MessageBody)
 		}
@@ -580,7 +634,13 @@ func (s *Service) sendMessageBatch(r *http.Request, body []byte) (any, error) {
 		return nil, err
 	}
 	if len(in.Entries) == 0 || len(in.Entries) > 10 {
-		return nil, &awsproto.Error{Status: http.StatusBadRequest, Code: "TooManyEntriesInBatchRequest", Message: "Maximum number of entries per request are 10.", Sender: true, QueryCode: "AWS.SimpleQueueService.TooManyEntriesInBatchRequest"}
+		return nil, &awsproto.Error{
+			Status:    http.StatusBadRequest,
+			Code:      "TooManyEntriesInBatchRequest",
+			Message:   "Maximum number of entries per request are 10.",
+			Sender:    true,
+			QueryCode: "AWS.SimpleQueueService.TooManyEntriesInBatchRequest",
+		}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -627,7 +687,10 @@ func (s *Service) receiveMessage(r *http.Request, body []byte) (any, error) {
 		in.MaxNumberOfMessages = 1
 	}
 	if in.MaxNumberOfMessages < 1 || in.MaxNumberOfMessages > 10 {
-		return nil, errInvalid("Value %d for parameter MaxNumberOfMessages is invalid. Reason: Must be between 1 and 10, if provided.", in.MaxNumberOfMessages)
+		return nil, errInvalid(
+			"Value %d for parameter MaxNumberOfMessages is invalid. Reason: Must be between 1 and 10, if provided.",
+			in.MaxNumberOfMessages,
+		)
 	}
 	s.mu.Lock()
 	q, err := s.lookup(r, in.QueueUrl)
@@ -704,7 +767,13 @@ func (s *Service) take(q *queue, n int, vt *int, sysAttrs, msgAttrs []string) []
 		}
 		m.inflight = true
 		m.visibleAt = now.Add(time.Duration(visibility) * time.Second)
-		m.receiptHandle = awsproto.RandomString(8, "abcdefghijklmnopqrstuvwxyz") + "-" + m.ID + "-" + strconv.FormatInt(now.UnixNano(), 36)
+		m.receiptHandle = awsproto.RandomString(
+			8,
+			"abcdefghijklmnopqrstuvwxyz",
+		) + "-" + m.ID + "-" + strconv.FormatInt(
+			now.UnixNano(),
+			36,
+		)
 		kept = append(kept, m)
 		out = append(out, m.received(sysAttrs, msgAttrs))
 	}
@@ -759,7 +828,8 @@ func (m *message) received(sysAttrs, msgAttrs []string) receivedMessage {
 		sel := map[string]MessageAttribute{}
 		for k, v := range m.Attributes {
 			for _, want := range msgAttrs {
-				if want == "All" || want == ".*" || want == k || (strings.HasSuffix(want, ".*") && strings.HasPrefix(k, strings.TrimSuffix(want, "*"))) {
+				if want == "All" || want == ".*" || want == k ||
+					(strings.HasSuffix(want, ".*") && strings.HasPrefix(k, strings.TrimSuffix(want, "*"))) {
 					sel[k] = v
 				}
 			}
@@ -792,7 +862,13 @@ func (q *queue) remove(handle string) bool {
 }
 
 func receiptError() error {
-	return &awsproto.Error{Status: http.StatusBadRequest, Code: "ReceiptHandleIsInvalid", Message: "The input receipt handle is invalid.", Sender: true, QueryCode: "ReceiptHandleIsInvalid"}
+	return &awsproto.Error{
+		Status:    http.StatusBadRequest,
+		Code:      "ReceiptHandleIsInvalid",
+		Message:   "The input receipt handle is invalid.",
+		Sender:    true,
+		QueryCode: "ReceiptHandleIsInvalid",
+	}
 }
 
 func (s *Service) deleteMessage(r *http.Request, body []byte) (any, error) {
@@ -856,7 +932,13 @@ func (s *Service) changeMessageVisibility(r *http.Request, body []byte) (any, er
 	}
 	m := q.byReceipt(in.ReceiptHandle)
 	if m == nil || !m.inflight {
-		return nil, &awsproto.Error{Status: http.StatusBadRequest, Code: "MessageNotInflight", Message: "Message is not in flight.", Sender: true, QueryCode: "AWS.SimpleQueueService.MessageNotInflight"}
+		return nil, &awsproto.Error{
+			Status:    http.StatusBadRequest,
+			Code:      "MessageNotInflight",
+			Message:   "Message is not in flight.",
+			Sender:    true,
+			QueryCode: "AWS.SimpleQueueService.MessageNotInflight",
+		}
 	}
 	m.visibleAt = time.Now().Add(time.Duration(in.VisibilityTimeout) * time.Second)
 	if in.VisibilityTimeout == 0 {
@@ -874,7 +956,10 @@ func (s *Service) Deliver(queueARN, body string, attrs map[string]MessageAttribu
 	if q == nil {
 		return errNoQueue()
 	}
-	_, err := s.enqueue(q, sendInput{MessageBody: body, MessageAttributes: attrs, MessageGroupId: groupID, MessageDeduplicationId: dedupID})
+	_, err := s.enqueue(
+		q,
+		sendInput{MessageBody: body, MessageAttributes: attrs, MessageGroupId: groupID, MessageDeduplicationId: dedupID},
+	)
 	return err
 }
 

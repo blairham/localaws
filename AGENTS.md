@@ -6,7 +6,7 @@ Guidance for AI coding agents working in this repository. `CLAUDE.md` imports th
 
 **localaws** runs AWS services in one process on one port (4566), in memory, for tests and local development, as LocalStack does. Point any AWS SDK, the AWS CLI or Terraform at `http://localhost:4566`.
 
-- Module path: `github.com/kindstack-io/localaws`, Go 1.27 (pinned in `.tool-versions`; move it and `go.mod`'s `go` directive together).
+- Module path: `github.com/blairham/localaws`, Go 1.27 (pinned in `.tool-versions`; move it and `go.mod`'s `go` directive together).
 - The server is **stdlib only**. The AWS SDK is a test dependency: the SDK tests are what prove the wire format.
 - Account `000000000000`; the region is the one a request is signed for (default `us-east-1`); credentials are never checked.
 

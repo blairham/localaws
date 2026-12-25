@@ -1,0 +1,44 @@
+name: CI
+
+# Everything that gates a merge. Pre-commit, Detect changed files, Build and
+# test and Fuzz are blairham/.github's go-ci.yml (checks report as
+# `CI / <job>`); the image build is its go-image.yml (`Image / Build image`).
+# Gate steps on `needs.changes.outputs.code`, never a job-level `if:` or a
+# `paths:` filter: a required check that never runs is pending forever.
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
+  push:
+    # A squash merge lands a tree no pull request built, so main gets its own run.
+    branches: [main]
+  schedule:
+    # Weekly, for go-ci.yml's Fuzz job, which never runs on a pull request.
+    - cron: '17 6 * * 3'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # go test -race ./...: every emulated service is shared state behind
+  # concurrent requests, and internal/gateway's tests drive them with the
+  # real AWS SDK for Go.
+  ci:
+    name: CI
+    uses: blairham/.github/.github/workflows/go-ci.yml@2153272b0201b125bdc7e86f60741df1be8a6f6d # v0.0.8
+
+  changes:
+    name: Changes
+    uses: blairham/.github/.github/workflows/go-changes.yml@2153272b0201b125bdc7e86f60741df1be8a6f6d # v0.0.8
+
+  # localaws also ships as an image (docker run -p 4566:4566), so a Dockerfile
+  # that stopped building is a broken release even with green tests.
+  image:
+    name: Image
+    needs: changes
+    uses: blairham/.github/.github/workflows/go-image.yml@2153272b0201b125bdc7e86f60741df1be8a6f6d # v0.0.8
+    with:
+      run: ${{ needs.changes.outputs.code == 'true' }}

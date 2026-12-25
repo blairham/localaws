@@ -17,7 +17,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/kindstack-io/localaws/internal/awsproto"
+	"github.com/blairham/localaws/internal/awsproto"
 )
 
 const maxItemSize = 400 * 1024
@@ -167,7 +167,7 @@ func keysOf(schema []KeySchemaElement) (hash, rng string) {
 			rng = k.AttributeName
 		}
 	}
-	return
+	return hash, rng
 }
 
 func (t *table) attrType(name string) string {
@@ -195,10 +195,18 @@ func (t *table) primaryKey(it Item, exact bool) (string, error) {
 		return "", validation("One or more parameter values were invalid: Missing the key %s in the item", t.hashKey)
 	}
 	if h.Type() != t.attrType(t.hashKey) {
-		return "", validation("One or more parameter values were invalid: Type mismatch for key %s expected: %s actual: %s", t.hashKey, t.attrType(t.hashKey), h.Type())
+		return "", validation(
+			"One or more parameter values were invalid: Type mismatch for key %s expected: %s actual: %s",
+			t.hashKey,
+			t.attrType(t.hashKey),
+			h.Type(),
+		)
 	}
 	if (h.S != nil && *h.S == "") || (h.B != nil && len(h.B) == 0) {
-		return "", validation("One or more parameter values are not valid. The AttributeValue for a key attribute cannot contain an empty string value. Key: %s", t.hashKey)
+		return "", validation(
+			"One or more parameter values are not valid. The AttributeValue for a key attribute cannot contain an empty string value. Key: %s",
+			t.hashKey,
+		)
 	}
 	key := keyString(h)
 	if t.rangeKey != "" {
@@ -207,10 +215,18 @@ func (t *table) primaryKey(it Item, exact bool) (string, error) {
 			return "", validation("One or more parameter values were invalid: Missing the key %s in the item", t.rangeKey)
 		}
 		if rv.Type() != t.attrType(t.rangeKey) {
-			return "", validation("One or more parameter values were invalid: Type mismatch for key %s expected: %s actual: %s", t.rangeKey, t.attrType(t.rangeKey), rv.Type())
+			return "", validation(
+				"One or more parameter values were invalid: Type mismatch for key %s expected: %s actual: %s",
+				t.rangeKey,
+				t.attrType(t.rangeKey),
+				rv.Type(),
+			)
 		}
 		if (rv.S != nil && *rv.S == "") || (rv.B != nil && len(rv.B) == 0) {
-			return "", validation("One or more parameter values are not valid. The AttributeValue for a key attribute cannot contain an empty string value. Key: %s", t.rangeKey)
+			return "", validation(
+				"One or more parameter values are not valid. The AttributeValue for a key attribute cannot contain an empty string value. Key: %s",
+				t.rangeKey,
+			)
 		}
 		key += "\x00" + keyString(rv)
 	}
@@ -224,7 +240,13 @@ func (t *table) validateItem(it Item) error {
 	for _, idx := range t.indexes {
 		for _, k := range []string{idx.hashKey, idx.rangeKey} {
 			if v := it[k]; k != "" && v != nil && v.Type() != t.attrType(k) {
-				return validation("One or more parameter values were invalid: Type mismatch for Index Key %s Expected: %s Actual: %s IndexName: %s", k, t.attrType(k), v.Type(), idx.def.IndexName)
+				return validation(
+					"One or more parameter values were invalid: Type mismatch for Index Key %s Expected: %s Actual: %s IndexName: %s",
+					k,
+					t.attrType(k),
+					v.Type(),
+					idx.def.IndexName,
+				)
 			}
 		}
 	}
@@ -303,10 +325,21 @@ func (s *Service) createTable(r *http.Request, body []byte) (any, error) {
 	}
 	region := awsproto.Region(r)
 	t := &table{
-		name: in.TableName, region: region, created: time.Now(), keySchema: in.KeySchema, attrDefs: in.AttributeDefinitions,
-		hashKey: hash, rangeKey: rng, items: map[string]Item{}, billingMode: in.BillingMode, streamSpec: in.StreamSpecification,
-		tags: in.Tags, sseSpec: in.SSESpecification, tableClass: in.TableClass,
-		arn: awsproto.ARN("dynamodb", region, "table/"+in.TableName), id: awsproto.NewID(),
+		name:        in.TableName,
+		region:      region,
+		created:     time.Now(),
+		keySchema:   in.KeySchema,
+		attrDefs:    in.AttributeDefinitions,
+		hashKey:     hash,
+		rangeKey:    rng,
+		items:       map[string]Item{},
+		billingMode: in.BillingMode,
+		streamSpec:  in.StreamSpecification,
+		tags:        in.Tags,
+		sseSpec:     in.SSESpecification,
+		tableClass:  in.TableClass,
+		arn:         awsproto.ARN("dynamodb", region, "table/"+in.TableName),
+		id:          awsproto.NewID(),
 	}
 	if in.DeletionProtectionEnabled != nil {
 		t.deletionProtection = *in.DeletionProtectionEnabled
@@ -322,7 +355,10 @@ func (s *Service) createTable(r *http.Request, body []byte) (any, error) {
 	}
 	for _, k := range []string{hash, rng} {
 		if k != "" && t.attrType(k) == "" {
-			return nil, validation("One or more parameter values were invalid: Some index key attributes are not defined in AttributeDefinitions. Keys: [%s]", k)
+			return nil, validation(
+				"One or more parameter values were invalid: Some index key attributes are not defined in AttributeDefinitions. Keys: [%s]",
+				k,
+			)
 		}
 	}
 	for _, d := range in.GlobalSecondaryIndexes {
@@ -351,10 +387,16 @@ func (s *Service) createTable(r *http.Request, body []byte) (any, error) {
 func (t *table) newIndex(d indexDef, global bool) (*index, error) {
 	h, rk := keysOf(d.KeySchema)
 	if h == "" || t.attrType(h) == "" || (rk != "" && t.attrType(rk) == "") {
-		return nil, validation("One or more parameter values were invalid: Some index key attributes are not defined in AttributeDefinitions. IndexName: %s", d.IndexName)
+		return nil, validation(
+			"One or more parameter values were invalid: Some index key attributes are not defined in AttributeDefinitions. IndexName: %s",
+			d.IndexName,
+		)
 	}
 	if !global && h != t.hashKey {
-		return nil, validation("One or more parameter values were invalid: Index KeySchema does not have the same leading hash key as table KeySchema for index: %s", d.IndexName)
+		return nil, validation(
+			"One or more parameter values were invalid: Index KeySchema does not have the same leading hash key as table KeySchema for index: %s",
+			d.IndexName,
+		)
 	}
 	for _, other := range t.indexes {
 		if other.def.IndexName == d.IndexName {
@@ -373,11 +415,24 @@ func (t *table) describe() map[string]any {
 		size += it.size()
 	}
 	d := map[string]any{
-		"TableName": t.name, "TableArn": t.arn, "TableId": t.id, "TableStatus": "ACTIVE",
-		"KeySchema": t.keySchema, "AttributeDefinitions": t.attrDefs, "CreationDateTime": epoch(t.created),
-		"ItemCount": len(t.items), "TableSizeBytes": size,
-		"ProvisionedThroughput":     map[string]any{"ReadCapacityUnits": t.throughput.ReadCapacityUnits, "WriteCapacityUnits": t.throughput.WriteCapacityUnits, "NumberOfDecreasesToday": 0},
-		"BillingModeSummary":        map[string]any{"BillingMode": t.billingMode, "LastUpdateToPayPerRequestDateTime": epoch(t.created)},
+		"TableName":            t.name,
+		"TableArn":             t.arn,
+		"TableId":              t.id,
+		"TableStatus":          "ACTIVE",
+		"KeySchema":            t.keySchema,
+		"AttributeDefinitions": t.attrDefs,
+		"CreationDateTime":     epoch(t.created),
+		"ItemCount":            len(t.items),
+		"TableSizeBytes":       size,
+		"ProvisionedThroughput": map[string]any{
+			"ReadCapacityUnits":      t.throughput.ReadCapacityUnits,
+			"WriteCapacityUnits":     t.throughput.WriteCapacityUnits,
+			"NumberOfDecreasesToday": 0,
+		},
+		"BillingModeSummary": map[string]any{
+			"BillingMode":                       t.billingMode,
+			"LastUpdateToPayPerRequestDateTime": epoch(t.created),
+		},
 		"DeletionProtectionEnabled": t.deletionProtection,
 	}
 	if t.tableClass != "" {
@@ -392,7 +447,11 @@ func (t *table) describe() map[string]any {
 	}
 	if t.sseSpec != nil {
 		if enabled, _ := t.sseSpec["Enabled"].(bool); enabled {
-			d["SSEDescription"] = map[string]any{"Status": "ENABLED", "SSEType": "KMS", "KMSMasterKeyArn": awsproto.ARN("kms", t.region, "key/"+awsproto.NewID())}
+			d["SSEDescription"] = map[string]any{
+				"Status":          "ENABLED",
+				"SSEType":         "KMS",
+				"KMSMasterKeyArn": awsproto.ARN("kms", t.region, "key/"+awsproto.NewID()),
+			}
 		}
 	}
 	var gsis, lsis []map[string]any
@@ -414,7 +473,11 @@ func (t *table) describe() map[string]any {
 			if idx.def.ProvisionedThroughput != nil {
 				tp = *idx.def.ProvisionedThroughput
 			}
-			m["ProvisionedThroughput"] = map[string]any{"ReadCapacityUnits": tp.ReadCapacityUnits, "WriteCapacityUnits": tp.WriteCapacityUnits, "NumberOfDecreasesToday": 0}
+			m["ProvisionedThroughput"] = map[string]any{
+				"ReadCapacityUnits":      tp.ReadCapacityUnits,
+				"WriteCapacityUnits":     tp.WriteCapacityUnits,
+				"NumberOfDecreasesToday": 0,
+			}
 			gsis = append(gsis, m)
 		} else {
 			lsis = append(lsis, m)
@@ -445,7 +508,9 @@ func (s *Service) deleteTable(r *http.Request, body []byte) (any, error) {
 		return nil, err
 	}
 	if t.deletionProtection {
-		return nil, validation("Resource cannot be deleted as it is currently protected against deletion. Disable deletion protection first.")
+		return nil, validation(
+			"Resource cannot be deleted as it is currently protected against deletion. Disable deletion protection first.",
+		)
 	}
 	delete(s.tables, t.region+"/"+t.name)
 	d := t.describe()
@@ -638,7 +703,10 @@ func planUpdate(t *table, in *writeInput, lookup func(string) Item) (string, Ite
 		for _, list := range [][]path{pathsOfSets(u), u.removes, pathsOfAdds(u.adds), pathsOfAdds(u.deletes)} {
 			for _, pa := range list {
 				if pa[0].name == t.hashKey || pa[0].name == t.rangeKey {
-					return "", nil, nil, validation("One or more parameter values were invalid: Cannot update attribute %s. This attribute is part of the key", pa[0].name)
+					return "", nil, nil, validation(
+						"One or more parameter values were invalid: Cannot update attribute %s. This attribute is part of the key",
+						pa[0].name,
+					)
 				}
 			}
 		}
@@ -827,7 +895,9 @@ func (s *Service) query(r *http.Request, body []byte) (any, error) {
 		return nil, err
 	}
 	if in.KeyConditionExpression == "" {
-		return nil, validation("Either the KeyConditions or KeyConditionExpression parameter must be specified in the request.")
+		return nil, validation(
+			"Either the KeyConditions or KeyConditionExpression parameter must be specified in the request.",
+		)
 	}
 	return s.read(r, &in, true)
 }
@@ -841,7 +911,11 @@ func (s *Service) scan(r *http.Request, body []byte) (any, error) {
 }
 
 func (s *Service) read(r *http.Request, in *readInput, isQuery bool) (any, error) {
-	keyCond, err := parseConditionExpr(in.KeyConditionExpression, in.ExpressionAttributeNames, in.ExpressionAttributeValues)
+	keyCond, err := parseConditionExpr(
+		in.KeyConditionExpression,
+		in.ExpressionAttributeNames,
+		in.ExpressionAttributeValues,
+	)
 	if err != nil {
 		return nil, validation("Invalid KeyConditionExpression: %v", err)
 	}
@@ -1203,7 +1277,12 @@ func (s *Service) transactWriteItems(r *http.Request, body []byte) (any, error) 
 		for i, rs := range reasons {
 			codes[i] = rs["Code"].(string)
 		}
-		e := awsproto.Errorf(http.StatusBadRequest, "TransactionCanceledException", "Transaction cancelled, please refer cancellation reasons for specific reasons [%s]", strings.Join(codes, ", "))
+		e := awsproto.Errorf(
+			http.StatusBadRequest,
+			"TransactionCanceledException",
+			"Transaction canceled, please refer cancellation reasons for specific reasons [%s]",
+			strings.Join(codes, ", "),
+		)
 		e.Fields = map[string]any{"CancellationReasons": reasons}
 		return nil, e
 	}
@@ -1381,11 +1460,18 @@ func (s *Service) describeContinuousBackups(r *http.Request, body []byte) (any, 
 	if _, err := s.table(r, in.TableName); err != nil {
 		return nil, err
 	}
-	return json.RawMessage(`{"ContinuousBackupsDescription":{"ContinuousBackupsStatus":"ENABLED","PointInTimeRecoveryDescription":{"PointInTimeRecoveryStatus":"DISABLED"}}}`), nil
+	return json.RawMessage(
+		`{"ContinuousBackupsDescription":{"ContinuousBackupsStatus":"ENABLED","PointInTimeRecoveryDescription":{"PointInTimeRecoveryStatus":"DISABLED"}}}`,
+	), nil
 }
 
 func (s *Service) describeLimits(*http.Request, []byte) (any, error) {
-	return map[string]int{"AccountMaxReadCapacityUnits": 80000, "AccountMaxWriteCapacityUnits": 80000, "TableMaxReadCapacityUnits": 40000, "TableMaxWriteCapacityUnits": 40000}, nil
+	return map[string]int{
+		"AccountMaxReadCapacityUnits":  80000,
+		"AccountMaxWriteCapacityUnits": 80000,
+		"TableMaxReadCapacityUnits":    40000,
+		"TableMaxWriteCapacityUnits":   40000,
+	}, nil
 }
 
 func (s *Service) describeEndpoints(r *http.Request, _ []byte) (any, error) {
