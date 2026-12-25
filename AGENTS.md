@@ -33,6 +33,7 @@ internal/s3/          REST-XML
 internal/sqs/         JSON protocol (what current SDKs speak; the old query protocol is not served)
 internal/sns/         query protocol; delivers to sqs in-process and to http(s) endpoints
 internal/dynamodb/    JSON; value.go (attribute values), expr.go (expression parser and evaluator)
+internal/iam/         query protocol; global (no region in ARNs); principals.go, policies.go; nothing is enforced
 internal/secretsmanager/, internal/ssm/, internal/sts/
 ```
 

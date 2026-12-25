@@ -18,6 +18,7 @@ import (
 
 	"github.com/blairham/localaws/internal/awsproto"
 	"github.com/blairham/localaws/internal/dynamodb"
+	"github.com/blairham/localaws/internal/iam"
 	"github.com/blairham/localaws/internal/s3"
 	"github.com/blairham/localaws/internal/secretsmanager"
 	"github.com/blairham/localaws/internal/sns"
@@ -26,8 +27,20 @@ import (
 	"github.com/blairham/localaws/internal/sts"
 )
 
+// The services' names: their SigV4 signing names, and what -services takes.
+const (
+	svcDynamoDB       = "dynamodb"
+	svcIAM            = "iam"
+	svcS3             = "s3"
+	svcSecretsManager = "secretsmanager"
+	svcSNS            = "sns"
+	svcSQS            = "sqs"
+	svcSSM            = "ssm"
+	svcSTS            = "sts"
+)
+
 // Services lists every service localaws emulates, in display order.
-var Services = []string{"dynamodb", "s3", "secretsmanager", "sns", "sqs", "ssm", "sts"}
+var Services = []string{svcDynamoDB, svcIAM, svcS3, svcSecretsManager, svcSNS, svcSQS, svcSSM, svcSTS}
 
 // Gateway is the edge router.
 type Gateway struct {
@@ -57,13 +70,14 @@ func New(enabled []string, version string, log *slog.Logger) *Gateway {
 func (g *Gateway) Reset() {
 	q := sqs.New()
 	h := map[string]http.Handler{
-		"dynamodb":       dynamodb.New(),
-		"s3":             s3.New(),
-		"secretsmanager": secretsmanager.New(),
-		"sns":            sns.New(q),
-		"sqs":            q,
-		"ssm":            ssm.New(),
-		"sts":            sts.New(),
+		svcDynamoDB:       dynamodb.New(),
+		svcIAM:            iam.New(),
+		svcS3:             s3.New(),
+		svcSecretsManager: secretsmanager.New(),
+		svcSNS:            sns.New(q),
+		svcSQS:            q,
+		svcSSM:            ssm.New(),
+		svcSTS:            sts.New(),
 	}
 	for name := range h {
 		if !g.enabled[name] {
@@ -77,10 +91,10 @@ func (g *Gateway) Reset() {
 
 // targetPrefixes maps X-Amz-Target prefixes to services.
 var targetPrefixes = map[string]string{
-	"DynamoDB_20120810": "dynamodb",
-	"AmazonSQS":         "sqs",
-	"secretsmanager":    "secretsmanager",
-	"AmazonSSM":         "ssm",
+	"DynamoDB_20120810": svcDynamoDB,
+	"AmazonSQS":         svcSQS,
+	"secretsmanager":    svcSecretsManager,
+	"AmazonSSM":         svcSSM,
 }
 
 var queryActions = map[string]string{
