@@ -30,7 +30,7 @@ go test ./internal/gateway -run TestDynamoDB -v
 cmd/localaws/         the CLI: start (-runtime kind|process), stop, status, logs, reset, env, services, serve, version
 internal/kindrt/      the kind runtime: cluster, image load, the gateway's Deployment and Service, logs
 internal/gateway/     the edge router; sdk_test.go drives every service with the real AWS SDK for Go
-internal/console/     serves the embedded web console at /_localaws/ui/ (SPA fallback; a placeholder when unbuilt)
+internal/console/     serves the embedded web console at / to browsers (IsPageLoad), assets under /_localaws/ui/; a placeholder when unbuilt
 web/                  the console: React + Cloudscape + AWS SDK v3, calling the real APIs on the same origin
 internal/awsproto/    shared wire formats: JSON and query/XML protocols and errors, aws-chunked bodies, IDs, ARNs
 internal/s3/          REST-XML
@@ -54,6 +54,7 @@ internal/secretsmanager/, internal/ssm/, internal/sts/
 - Built with Vite into `internal/console/dist` (gitignored except `.keep`, which keeps `go:embed` valid in an unbuilt tree). `go build` never needs Node.
 - It uses only public AWS APIs through the AWS SDK for JavaScript, never a private localaws endpoint other than `/_localaws/health` and `/_localaws/reset`. A console page for a service is also a demonstration that the service's wire format works from the JS SDK.
 - It is localaws's console: Cloudscape for the familiar look, but no AWS logo, trademarks or "AWS Management Console" naming.
+- It lives at `/` for an unsigned browser `GET /` that accepts HTML (`console.IsPageLoad`); signed requests are S3. Routes are fragments (`/#/...`) so the server never sees a console path, and `/_localaws/ui/<route>` redirects to `/#/<route>`.
 - A new page: add its route in `web/src/App.tsx` and its entry in `consolePages`.
 
 Conventions: Conventional Commits, work on a branch and open a PR, squash-merge.

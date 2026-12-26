@@ -2,17 +2,17 @@ import "@cloudscape-design/global-styles/index.css";
 
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { BrowserRouter } from "react-router-dom";
+import { HashRouter } from "react-router-dom";
 
 import { App } from "./App";
-import { ConsoleProvider, base } from "./context";
+import { ConsoleProvider } from "./context";
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <BrowserRouter basename={base}>
+    <HashRouter>
       <ConsoleProvider>
         <App />
       </ConsoleProvider>
-    </BrowserRouter>
+    </HashRouter>
   </StrictMode>,
 );

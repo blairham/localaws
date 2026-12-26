@@ -195,7 +195,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		return
 	}
-	if r.URL.Path == console.Path || strings.HasPrefix(r.URL.Path, console.Path+"/") {
+	if console.IsPageLoad(r) || r.URL.Path == console.Path || strings.HasPrefix(r.URL.Path, console.Path+"/") {
 		g.console.ServeHTTP(w, r)
 		return
 	}

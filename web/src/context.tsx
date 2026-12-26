@@ -5,7 +5,10 @@ import { useNavigate } from "react-router-dom";
 
 import { errorText } from "./aws";
 
-export const base = "/_localaws/ui";
+// The console is served at the root and routes with the URL fragment
+// (/#/s3/buckets), so the server only ever sees "/" and no console route
+// can collide with an S3 bucket path.
+const base = "#";
 
 /** href is a console path as a real link, so open-in-new-tab works. */
 export const href = (path: string) => `${base}${path}`;

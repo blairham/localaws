@@ -5,6 +5,11 @@
 // from web/ (React and Cloudscape) into dist/ and embedded in the binary.
 // It calls localaws's AWS APIs as any SDK does, so the server needs nothing
 // from it but these files.
+//
+// The console lives at the root, http://localhost:4566/, and routes with
+// the URL fragment (/#/s3/buckets), so the server only ever sees "/": a
+// console route can never collide with an S3 path-style bucket. Its assets
+// are under Path, which no bucket can be named.
 package console
 
 import (
@@ -14,7 +19,9 @@ import (
 	"strings"
 )
 
-// Path is where the gateway serves the console.
+// Path holds the console's assets; any other URL under it redirects to the
+// console route of the same name, so links from before the console moved
+// to the root keep working.
 const Path = "/_localaws/ui"
 
 // dist holds the built console; in a tree where it has not been built it
@@ -23,7 +30,25 @@ const Path = "/_localaws/ui"
 //go:embed all:dist
 var dist embed.FS
 
-// Handler serves the embedded console.
+// IsPageLoad reports whether r is a browser opening the root: an unsigned
+// GET of / that accepts HTML. SDKs and the CLI sign every request, so their
+// GET / (S3's ListBuckets) never matches.
+func IsPageLoad(r *http.Request) bool {
+	if r.URL.Path != "/" || (r.Method != http.MethodGet && r.Method != http.MethodHead) {
+		return false
+	}
+	if r.Header.Get("Authorization") != "" {
+		return false
+	}
+	q := r.URL.Query()
+	if q.Has("X-Amz-Signature") || q.Has("X-Amz-Credential") {
+		return false
+	}
+	return strings.Contains(r.Header.Get("Accept"), "text/html")
+}
+
+// Handler serves the embedded console: the page at / and the assets under
+// Path.
 func Handler() http.Handler {
 	sub, err := fs.Sub(dist, "dist")
 	if err != nil {
@@ -39,32 +64,42 @@ func handler(fsys fs.FS) http.Handler {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		if r.URL.Path == Path {
-			http.Redirect(w, r, Path+"/", http.StatusMovedPermanently)
-			return
-		}
-		if _, err := fs.Stat(fsys, "index.html"); err != nil {
-			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			_, _ = w.Write([]byte(notBuilt)) //nolint:errcheck // a failed write to the client has nowhere to go
+		_, err := fs.Stat(fsys, "index.html")
+		built := err == nil
+		if r.URL.Path == "/" {
+			if !built {
+				w.Header().Set("Content-Type", "text/html; charset=utf-8")
+				_, _ = w.Write([]byte(notBuilt)) //nolint:errcheck // a failed write to the client has nowhere to go
+				return
+			}
+			w.Header().Set("Cache-Control", "no-cache")
+			serveFile(w, r, fsys, "index.html")
 			return
 		}
 		name := strings.TrimPrefix(strings.TrimPrefix(r.URL.Path, Path), "/")
-		info, err := fs.Stat(fsys, name)
-		switch {
-		case name != "" && err == nil && !info.IsDir() && strings.HasPrefix(name, "assets/"):
-			// Vite names assets by content hash, so they never change.
-			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
-		case name != "" && err == nil && !info.IsDir():
-			w.Header().Set("Cache-Control", "no-cache")
-		case strings.HasPrefix(name, "assets/"):
+		if info, err := fs.Stat(fsys, name); name != "index.html" && err == nil && !info.IsDir() {
+			if strings.HasPrefix(name, "assets/") {
+				// Vite names assets by content hash, so they never change.
+				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+			} else {
+				w.Header().Set("Cache-Control", "no-cache")
+			}
+			serveFile(w, r, fsys, name)
+			return
+		}
+		if strings.HasPrefix(name, "assets/") {
 			http.NotFound(w, r)
 			return
-		default:
-			// Any other path is a route of the app: it routes in the browser.
-			name = "index.html"
-			w.Header().Set("Cache-Control", "no-cache")
 		}
-		serveFile(w, r, fsys, name)
+		// An old console URL: send it to the same route at the root, keeping
+		// its escaping (a log group /app/api is one segment, %2Fapp%2Fapi).
+		route := strings.TrimPrefix(strings.TrimPrefix(r.URL.EscapedPath(), Path), "/")
+		target := "/"
+		if route != "" && route != "index.html" {
+			target = "/#/" + route
+		}
+		// target is "/" or "/#/...", a fragment on this origin: never another host.
+		http.Redirect(w, r, target, http.StatusMovedPermanently) //nolint:gosec // see above
 	})
 }
 

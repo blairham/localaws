@@ -18,75 +18,130 @@ var built = fstest.MapFS{
 	"favicon.svg":        {Data: []byte("<svg/>")},
 }
 
-func get(t *testing.T, h http.Handler, method, path string) *httptest.ResponseRecorder {
+func request(t *testing.T, method, target string, header map[string]string) *http.Request {
+	t.Helper()
+	r := httptest.NewRequestWithContext(t.Context(), method, target, nil)
+	for k, v := range header {
+		r.Header.Set(k, v)
+	}
+	return r
+}
+
+func serve(t *testing.T, h http.Handler, method, target string) *httptest.ResponseRecorder {
 	t.Helper()
 	w := httptest.NewRecorder()
-	h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), method, path, nil))
+	h.ServeHTTP(w, request(t, method, target, nil))
 	return w
+}
+
+func TestIsPageLoad(t *testing.T) {
+	html := "text/html,application/xhtml+xml,*/*;q=0.8"
+	cases := []struct {
+		header map[string]string
+		name   string
+		method string
+		target string
+		want   bool
+	}{
+		{
+			name:   "browser opens the root",
+			method: http.MethodGet,
+			target: "/",
+			header: map[string]string{"Accept": html},
+			want:   true,
+		},
+		{
+			name:   "HEAD from a browser",
+			method: http.MethodHead,
+			target: "/",
+			header: map[string]string{"Accept": html},
+			want:   true,
+		},
+		{name: "signed ListBuckets", method: http.MethodGet, target: "/", header: map[string]string{
+			"Accept": html, "Authorization": "AWS4-HMAC-SHA256 Credential=x/20261226/us-east-1/s3/aws4_request",
+		}},
+		{
+			name: "presigned", method: http.MethodGet, target: "/?X-Amz-Signature=abc&X-Amz-Credential=x",
+			header: map[string]string{"Accept": html},
+		},
+		{name: "not HTML", method: http.MethodGet, target: "/", header: map[string]string{"Accept": "application/xml"}},
+		{name: "no Accept (curl)", method: http.MethodGet, target: "/"},
+		{name: "a bucket path", method: http.MethodGet, target: "/my-bucket", header: map[string]string{"Accept": html}},
+		{name: "POST", method: http.MethodPost, target: "/", header: map[string]string{"Accept": html}},
+	}
+	for _, c := range cases {
+		if got := IsPageLoad(request(t, c.method, c.target, c.header)); got != c.want {
+			t.Errorf("%s: IsPageLoad = %v, want %v", c.name, got, c.want)
+		}
+	}
 }
 
 func TestConsoleServesTheApp(t *testing.T) {
 	h := handler(built)
 	cases := []struct {
 		path, body, contentType, cache string
-		status                         int
 	}{
-		{Path + "/", "<html>app</html>", "text/html", "no-cache", 200},
-		{Path + "/index.html", "<html>app</html>", "text/html", "no-cache", 200},
-		{Path + "/s3/buckets/my-bucket", "<html>app</html>", "text/html", "no-cache", 200}, // an app route
-		{Path + "/logs/groups/%2Fapp%2Fapi", "<html>app</html>", "text/html", "no-cache", 200},
-		{Path + "/assets/index-1.js", "console.log(1)", "text/javascript", "immutable", 200},
-		{Path + "/assets/index-1.css", "body{}", "text/css", "immutable", 200},
-		{Path + "/favicon.svg", "<svg/>", "image/svg+xml", "no-cache", 200},
-		{Path + "/assets/missing.js", "", "", "", 404}, // a missing asset is not the app
+		{"/", "<html>app</html>", "text/html", "no-cache"},
+		{Path + "/assets/index-1.js", "console.log(1)", "text/javascript", "immutable"},
+		{Path + "/assets/index-1.css", "body{}", "text/css", "immutable"},
+		{Path + "/favicon.svg", "<svg/>", "image/svg+xml", "no-cache"},
 	}
 	for _, c := range cases {
-		w := get(t, h, http.MethodGet, c.path)
-		if w.Code != c.status {
-			t.Errorf("GET %s = %d, want %d", c.path, w.Code, c.status)
-			continue
-		}
-		if c.status != 200 {
-			continue
-		}
-		if w.Body.String() != c.body ||
+		w := serve(t, h, http.MethodGet, c.path)
+		if w.Code != http.StatusOK || w.Body.String() != c.body ||
 			!strings.HasPrefix(w.Header().Get("Content-Type"), c.contentType) ||
 			!strings.Contains(w.Header().Get("Cache-Control"), c.cache) {
-			t.Errorf("GET %s = %q (%s, %s)", c.path, w.Body, w.Header().Get("Content-Type"), w.Header().Get("Cache-Control"))
+			t.Errorf(
+				"GET %s = %d %q (%s, %s)",
+				c.path,
+				w.Code,
+				w.Body,
+				w.Header().Get("Content-Type"),
+				w.Header().Get("Cache-Control"),
+			)
+		}
+	}
+	if w := serve(t, h, http.MethodGet, Path+"/assets/missing.js"); w.Code != http.StatusNotFound {
+		t.Errorf("a missing asset = %d, want 404", w.Code)
+	}
+}
+
+func TestOldConsoleURLsRedirect(t *testing.T) {
+	h := handler(built)
+	for path, want := range map[string]string{
+		Path:                               "/",
+		Path + "/":                         "/",
+		Path + "/index.html":               "/",
+		Path + "/s3/buckets":               "/#/s3/buckets",
+		Path + "/logs/groups/%2Fapp%2Fapi": "/#/logs/groups/%2Fapp%2Fapi",
+	} {
+		w := serve(t, h, http.MethodGet, path)
+		if w.Code != http.StatusMovedPermanently || w.Header().Get("Location") != want {
+			t.Errorf("GET %s = %d to %q, want a redirect to %q", path, w.Code, w.Header().Get("Location"), want)
 		}
 	}
 }
 
-func TestConsoleRedirectsAndMethods(t *testing.T) {
+func TestConsoleMethods(t *testing.T) {
 	h := handler(built)
-	if w := get(
-		t,
-		h,
-		http.MethodGet,
-		Path,
-	); w.Code != http.StatusMovedPermanently ||
-		w.Header().Get("Location") != Path+"/" {
-		t.Fatalf("GET %s = %d to %q", Path, w.Code, w.Header().Get("Location"))
-	}
-	if w := get(t, h, http.MethodPost, Path+"/"); w.Code != http.StatusMethodNotAllowed {
+	if w := serve(t, h, http.MethodPost, "/"); w.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("POST = %d", w.Code)
 	}
-	if w := get(t, h, http.MethodHead, Path+"/"); w.Code != http.StatusOK {
+	if w := serve(t, h, http.MethodHead, "/"); w.Code != http.StatusOK {
 		t.Fatalf("HEAD = %d", w.Code)
 	}
 }
 
 func TestConsoleNotBuilt(t *testing.T) {
-	h := handler(fstest.MapFS{".keep": {}})
-	w := get(t, h, http.MethodGet, Path+"/s3/buckets")
+	w := serve(t, handler(fstest.MapFS{".keep": {}}), http.MethodGet, "/")
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "make ui build") {
 		t.Fatalf("unbuilt console = %d %q", w.Code, w.Body)
 	}
 }
 
 func TestEmbeddedConsole(t *testing.T) {
-	// Built or not, the embedded console answers its root.
-	if w := get(t, Handler(), http.MethodGet, Path+"/"); w.Code != http.StatusOK {
+	// Built or not, the embedded console answers the root.
+	if w := serve(t, Handler(), http.MethodGet, "/"); w.Code != http.StatusOK {
 		t.Fatalf("embedded console = %d", w.Code)
 	}
 }
