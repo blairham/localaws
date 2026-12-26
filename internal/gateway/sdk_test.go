@@ -1071,6 +1071,31 @@ func TestSSM(t *testing.T) {
 		t,
 	)
 
+	// A SecureString is ciphertext unless the caller asks for plaintext, as
+	// on AWS: code that forgets WithDecryption must not pass here.
+	secret := aws.String("/app/secret")
+	sealed := *must(c.GetParameter(ctx, &ssm.GetParameterInput{Name: secret}))(t).Parameter.Value
+	again := *must(c.GetParameter(ctx, &ssm.GetParameterInput{Name: secret}))(t).Parameter.Value
+	if sealed == "hunter2" || sealed != again || len(sealed) < 24 {
+		t.Fatalf("SecureString without WithDecryption = %q, then %q; want the same ciphertext", sealed, again)
+	}
+	hist := must(c.GetParameterHistory(ctx, &ssm.GetParameterHistoryInput{Name: secret}))(t).Parameters
+	if *hist[0].Value != sealed {
+		t.Fatalf("history without WithDecryption = %q, want %q", *hist[0].Value, sealed)
+	}
+	plain := must(c.GetParameter(ctx, &ssm.GetParameterInput{Name: secret, WithDecryption: aws.Bool(true)}))(t)
+	if *plain.Parameter.Value != "hunter2" {
+		t.Fatalf("SecureString with WithDecryption = %q", *plain.Parameter.Value)
+	}
+	both := must(
+		c.GetParameters(ctx, &ssm.GetParametersInput{Names: []string{"/app/secret"}, WithDecryption: aws.Bool(true)}),
+	)(
+		t,
+	)
+	if *both.Parameters[0].Value != "hunter2" {
+		t.Fatalf("GetParameters with WithDecryption = %q", *both.Parameters[0].Value)
+	}
+
 	shallow := must(c.GetParametersByPath(ctx, &ssm.GetParametersByPathInput{Path: aws.String("/app")}))(t)
 	deep := must(
 		c.GetParametersByPath(
