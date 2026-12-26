@@ -287,6 +287,9 @@ func (w *recorder) Flush() {
 
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h := w.Header()
+	// Responses are JSON or XML that can echo request data; a browser must
+	// never sniff one as HTML.
+	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Access-Control-Allow-Origin", "*")
 	h.Set("Access-Control-Expose-Headers", "ETag, x-amz-request-id, x-amz-version-id, x-amzn-requestid")
 	if r.Method == http.MethodOptions {
@@ -340,15 +343,15 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		level,
 		"request",
 		"service",
-		svc,
+		logService(svc),
 		"operation",
-		*op,
+		logSafe(*op),
 		"status",
 		status,
 		"method",
-		r.Method,
+		logSafe(r.Method),
 		"path",
-		r.URL.Path,
+		logSafe(r.URL.Path),
 		"duration",
 		time.Since(start).Round(time.Microsecond),
 	)
@@ -469,4 +472,21 @@ func (g *Gateway) Close() error {
 		delete(g.handlers, name)
 	}
 	return nil
+}
+
+// logService is the name a request's service is logged under: one of
+// Services, never the raw text of the request's credential scope, which
+// comes from its Authorization header.
+func logService(name string) string {
+	if i := slices.Index(Services, name); i >= 0 {
+		return Services[i]
+	}
+	return "unknown"
+}
+
+// logSafe escapes line breaks in request data, so a crafted path or
+// operation cannot forge a line of the log whatever the log handler.
+func logSafe(s string) string {
+	s = strings.ReplaceAll(s, "\n", `\n`)
+	return strings.ReplaceAll(s, "\r", `\r`)
 }
