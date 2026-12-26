@@ -5,7 +5,7 @@ INSTALL_DIR ?= $(shell go env GOPATH)/bin
 LDFLAGS := -ldflags "-s -w -X main.Version=$(VERSION)"
 IMAGE ?= localaws:$(VERSION)
 
-.PHONY: all build install image test fmt vet tidy clean check run
+.PHONY: all build install image test fmt vet tidy clean check run ui ui-dev
 
 all: build
 
@@ -18,6 +18,17 @@ install:
 
 run: build
 	./$(DIST_DIR)/$(BINARY_NAME) serve
+
+# The web console (web/, React and Cloudscape) builds into internal/console/dist,
+# which the binary embeds: run `make ui build` for a binary with the console.
+# Without it the console serves a page saying how to build it.
+ui:
+	cd web && npm ci && npm run build
+	touch internal/console/dist/.keep
+
+# Serve the console from Vite, with hot reload, against a localaws on :4566.
+ui-dev:
+	cd web && npm ci && npm run dev
 
 image:
 	docker build --build-arg VERSION=$(VERSION) -t $(IMAGE) -t localaws:dev .

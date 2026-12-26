@@ -1,0 +1,86 @@
+import { CloudWatchLogsClient } from "@aws-sdk/client-cloudwatch-logs";
+import { S3Client } from "@aws-sdk/client-s3";
+
+// The console calls localaws's AWS APIs exactly as any SDK does, on the
+// origin it was served from. Under `npm run dev` it is served by Vite, so it
+// talks to a localaws on port 4566 instead (the gateway allows CORS).
+export const endpoint: string =
+  import.meta.env.VITE_LOCALAWS_ENDPOINT ??
+  (import.meta.env.DEV ? "http://localhost:4566" : window.location.origin);
+
+// localaws never checks credentials, but the SDK signs every request.
+const credentials = { accessKeyId: "localaws", secretAccessKey: "localaws" };
+
+export const regions = [
+  "us-east-1",
+  "us-east-2",
+  "us-west-1",
+  "us-west-2",
+  "ca-central-1",
+  "eu-west-1",
+  "eu-west-2",
+  "eu-central-1",
+  "eu-north-1",
+  "ap-south-1",
+  "ap-northeast-1",
+  "ap-northeast-2",
+  "ap-southeast-1",
+  "ap-southeast-2",
+  "sa-east-1",
+];
+
+export const accountId = "000000000000";
+
+const cache = new Map<string, unknown>();
+
+function client<T>(kind: string, region: string, make: () => T): T {
+  const key = `${kind}/${region}`;
+  if (!cache.has(key)) cache.set(key, make());
+  return cache.get(key) as T;
+}
+
+export const s3 = (region: string) =>
+  client("s3", region, () => new S3Client({ region, endpoint, credentials, forcePathStyle: true }));
+
+export const logs = (region: string) =>
+  client("logs", region, () => new CloudWatchLogsClient({ region, endpoint, credentials }));
+
+export interface Health {
+  version: string;
+  uptime: string;
+  services: Record<string, string>;
+}
+
+export async function health(): Promise<Health> {
+  const r = await fetch(`${endpoint}/_localaws/health`);
+  if (!r.ok) throw new Error(`health check failed: ${r.status}`);
+  return r.json();
+}
+
+export async function reset(): Promise<void> {
+  const r = await fetch(`${endpoint}/_localaws/reset`, { method: "POST" });
+  if (!r.ok) throw new Error(`reset failed: ${r.status}`);
+}
+
+/** errorText renders an SDK error as the service reported it. */
+export function errorText(e: unknown): string {
+  if (e instanceof Error) return e.name && e.name !== "Error" ? `${e.name}: ${e.message}` : e.message;
+  return String(e);
+}
+
+export function formatBytes(n: number | undefined): string {
+  if (n === undefined) return "-";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let v = n;
+  let u = 0;
+  while (v >= 1024 && u < units.length - 1) {
+    v /= 1024;
+    u++;
+  }
+  return `${u === 0 ? v : v.toFixed(1)} ${units[u]}`;
+}
+
+export function formatTime(t: Date | number | undefined): string {
+  if (t === undefined) return "-";
+  return new Date(t).toLocaleString();
+}

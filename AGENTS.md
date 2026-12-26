@@ -19,6 +19,8 @@ make build        # -> dist/localaws
 make test         # go test -race ./...
 make run          # build, then localaws serve in the foreground (no kind)
 make image        # docker build -t localaws:dev .
+make ui           # build the web console (web/, needs Node) into internal/console/dist; then make build embeds it
+make ui-dev       # the console from Vite with hot reload, against a localaws on :4566
 go test ./internal/gateway -run TestDynamoDB -v
 ```
 
@@ -28,6 +30,8 @@ go test ./internal/gateway -run TestDynamoDB -v
 cmd/localaws/         the CLI: start (-runtime kind|process), stop, status, logs, reset, env, services, serve, version
 internal/kindrt/      the kind runtime: cluster, image load, the gateway's Deployment and Service, logs
 internal/gateway/     the edge router; sdk_test.go drives every service with the real AWS SDK for Go
+internal/console/     serves the embedded web console at /_localaws/ui/ (SPA fallback; a placeholder when unbuilt)
+web/                  the console: React + Cloudscape + AWS SDK v3, calling the real APIs on the same origin
 internal/awsproto/    shared wire formats: JSON and query/XML protocols and errors, aws-chunked bodies, IDs, ARNs
 internal/s3/          REST-XML
 internal/sqs/         JSON protocol (what current SDKs speak; the old query protocol is not served)
@@ -44,5 +48,12 @@ internal/secretsmanager/, internal/ssm/, internal/sts/
 1. Routing: `gateway.serviceOf` picks the service from `X-Amz-Target` (JSON protocols), the SigV4 credential scope, or the query `Action`. A new JSON service adds its target prefix to `targetPrefixes`; every service is added to `Services` and `Reset`.
 2. JSON services embed `awsproto.JSONService` and register `Ops`; query services embed `awsproto.QueryService`. Return `*awsproto.Error` with the code the SDK matches on (check the SDK's `types` package for the error shape).
 3. Add a case to `internal/gateway/sdk_test.go` using the real SDK client. The test logger fails on any SDK warning (unverifiable checksums, for one).
+
+## The console
+
+- Built with Vite into `internal/console/dist` (gitignored except `.keep`, which keeps `go:embed` valid in an unbuilt tree). `go build` never needs Node.
+- It uses only public AWS APIs through the AWS SDK for JavaScript, never a private localaws endpoint other than `/_localaws/health` and `/_localaws/reset`. A console page for a service is also a demonstration that the service's wire format works from the JS SDK.
+- It is localaws's console: Cloudscape for the familiar look, but no AWS logo, trademarks or "AWS Management Console" naming.
+- A new page: add its route in `web/src/App.tsx` and its entry in `consolePages`.
 
 Conventions: Conventional Commits, work on a branch and open a PR, squash-merge.
