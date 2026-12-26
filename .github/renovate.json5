@@ -16,5 +16,12 @@
       matchPackageNames: ["/^github\\.com/aws/aws-sdk-go-v2.*$/"],
       groupName: "aws-sdk",
     },
+    // client-go, api and apimachinery move in lockstep with each other and
+    // with controller-runtime; split, they fail to build.
+    {
+      matchManagers: ["gomod"],
+      matchPackageNames: ["/^k8s\\.io/.*$/", "/^sigs\\.k8s\\.io/.*$/"],
+      groupName: "kubernetes",
+    },
   ],
 }

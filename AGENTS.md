@@ -1,15 +1,15 @@
-# AGENTS.md — localaws
+# AGENTS.md: localaws
 
 Guidance for AI coding agents working in this repository. `CLAUDE.md` imports this file.
 
 ## Project overview
 
-**localaws** runs AWS services on one port (4566), in memory, for tests and local development, as LocalStack does — but in a kind cluster rather than a bare container, for portability. Point any AWS SDK, the AWS CLI or Terraform at `http://localhost:4566`.
+**localaws** runs AWS services on one port (4566), in memory, for tests and local development, as LocalStack does, but in a kind cluster rather than a bare container, for portability. Point any AWS SDK, the AWS CLI or Terraform at `http://localhost:4566`.
 
 - Module path: `github.com/blairham/localaws`, Go 1.27 (pinned in `.tool-versions`; move it and `go.mod`'s `go` directive together).
 - The **server** (`internal/gateway` and the services under it) is **stdlib only**; `go list -deps ./internal/gateway` must show no k8s or kind package. Only the CLI's kind runtime (`internal/kindrt`) imports `sigs.k8s.io/kind`. The AWS SDK is a test dependency: the SDK tests are what prove the wire format.
 - Coverage grows by hand-writing services in priority order (decided 2026-12-25), not by generating them from the Smithy models. The kind-aws `addons/awsapi` gateway (RDS, ElastiCache, MSK control planes over real engines) is to be folded in here.
-- The kind runtime never writes `~/.kube/config`: its kubeconfig lives in localaws's state directory. Keep it that way — kind's default switches the user's current context.
+- The kind runtime never writes `~/.kube/config`: its kubeconfig lives in localaws's state directory. Keep it that way: kind's default switches the user's current context.
 - Account `000000000000`; the region is the one a request is signed for (default `us-east-1`); credentials are never checked.
 
 ## Quick reference
@@ -60,4 +60,34 @@ Services run only when enabled (`-services`, `LOCALAWS_SERVICES`, a project's `.
 - It lives at `/` for an unsigned browser `GET /` that accepts HTML (`console.IsPageLoad`); signed requests are S3. Routes are fragments (`/#/...`) so the server never sees a console path, and `/_localaws/ui/<route>` redirects to `/#/<route>`.
 - A new page: add its route in `web/src/App.tsx` and its entry in `consolePages`.
 
-Conventions: Conventional Commits, work on a branch and open a PR, squash-merge.
+## Conventions
+
+- Go, gofumpt, golangci-lint v2 via the pre-commit hook (never by hand); SPDX header on every `.go` file.
+  American English, no em dashes in prose.
+- Conventional Commit PR titles (the `PR title` check), work on a branch and open a PR, squash-merge, signed
+  commits. CONTRIBUTING.md has the details a contributor needs.
+- The baseline's synced files (`.golangci.yml`, `.pre-commit-config.yaml`, `.gitleaks.toml`, `.yamllint.yml`,
+  `.editorconfig`, `.github/renovate.json5`, `.github/CODEOWNERS`, the Scorecard and CodeQL workflows) are
+  rendered by `blairham/.github`'s `make sync REPO=localaws`; never hand-edit them.
+
+## CI/CD
+
+- `ci.yml` calls `blairham/.github`'s `go-ci.yml` (Pre-commit, Build and test, Fuzz) and `go-image.yml`
+  (the Dockerfile's default, from-source stage); its checks report as `CI / <job>` and `Image / Build image`.
+- `pr-title.yml` requires a Conventional Commit title: it is the changelog entry and the bump.
+- Releases are release-please's (`release-please.yml`): merging its `chore(main): release X.Y.Z` pull
+  request tags and calls `release.yml`, which runs `go-release.yml` with GoReleaser (`.goreleaser.yaml`):
+  linux and darwin archives, a signed `checksums.txt` and provenance, the image
+  `ghcr.io/blairham/localaws:<version>` from the Dockerfile's `release` stage (the one `localaws start`
+  pulls when this machine has none), and a bottled Homebrew formula in `blairham/homebrew-tap`. The first
+  release is `v0.0.0`.
+- The repository needs the same settings as the other release-please repos: the `RELEASE_APP_CLIENT_ID`
+  variable, the `RELEASE_APP_PRIVATE_KEY` secret, private vulnerability reporting, and a `main` ruleset
+  requiring the CI, Image, CodeQL and PR title checks.
+
+## Testing
+
+- `go test -race ./...` needs no AWS account, no network and no docker: the SDK tests talk to an in-process
+  gateway. They never touch real AWS state or the real kubeconfig.
+- A new operation needs a case in `internal/gateway/sdk_test.go` with the real SDK client; a bug fix, the
+  test that would have caught it.
