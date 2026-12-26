@@ -1,3 +1,5 @@
 dist/
 .git/
 *.test
+web/node_modules/
+internal/console/dist/

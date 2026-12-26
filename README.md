@@ -125,7 +125,7 @@ A web console at **http://localhost:4566/**, built on [Cloudscape](https://cloud
 - **KMS**: keys of every spec and usage (create with an alias, enable, disable, schedule and cancel deletion), key policy, aliases, rotation, tags.
 - **SNS**: topics, standard and FIFO; subscriptions to SQS queues, HTTP(S) and others, with raw delivery and filter policies; publish with a subject and attributes.
 
-Open the endpoint in a browser: a browser's unsigned page load of `/` gets the console, while signed requests (every SDK and the CLI) still reach S3. Console pages route with the URL fragment (`/#/s3/buckets`), so none can collide with a bucket path. STS is API-only. Release builds and the container image include the console; a source build needs `make ui build` (Node 24), and without it the console serves a page saying so. `make ui-dev` serves it from Vite with hot reload against a localaws on :4566.
+Open the endpoint in a browser: a browser's unsigned page load of `/` gets the console, while signed requests (every SDK and the CLI) still reach S3. Console pages route with the URL fragment (`/#/s3/buckets`), so none can collide with a bucket path. STS is API-only. Release archives, the Homebrew bottles and both images (`make image` and the published one) include the console; a plain `go build`, and `brew install --build-from-source`, need `make ui` first (Node 24), and without it the console serves a page saying so. `make ui-dev` serves it from Vite with hot reload against a localaws on :4566.
 
 ## Lambda
 
