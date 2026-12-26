@@ -1,5 +1,6 @@
 import { CloudWatchLogsClient } from "@aws-sdk/client-cloudwatch-logs";
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
+import { EventBridgeClient } from "@aws-sdk/client-eventbridge";
 import { IAMClient } from "@aws-sdk/client-iam";
 import { KMSClient } from "@aws-sdk/client-kms";
 import { LambdaClient } from "@aws-sdk/client-lambda";
@@ -140,3 +141,6 @@ export function policyText(doc: string | undefined): string {
 }
 
 export const lambda = (region: string) => client("lambda", region, () => new LambdaClient({ region, endpoint, credentials }));
+
+export const events = (region: string) =>
+  client("events", region, () => new EventBridgeClient({ region, endpoint, credentials }));
