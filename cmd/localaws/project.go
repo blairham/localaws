@@ -71,8 +71,15 @@ func (c *serveConfig) resolveServices() (string, error) {
 		return "", err
 	}
 	p, path, err := findProject(wd)
-	if err != nil || p == nil {
+	if err != nil {
 		return "", err
+	}
+	if p == nil {
+		if len(settings.Services) == 0 {
+			return "", nil
+		}
+		c.services = strings.Join(settings.Services, ",")
+		return userConfigPath()
 	}
 	if len(p.Services) == 0 {
 		return "", fmt.Errorf("%s lists no services; list some, or delete it to run them all", path)
