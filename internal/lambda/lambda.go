@@ -9,6 +9,7 @@ package lambda
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -68,20 +69,25 @@ func (s *Service) Close() error {
 }
 
 type function struct {
-	Modified    time.Time
-	Tags        map[string]string
-	Env         map[string]string
-	Revision    string
-	Region      string
-	Runtime     string
-	Handler     string
-	Role        string
-	Description string
-	Name        string
-	CodeSha     string
-	Code        []byte
-	Memory      int
-	Timeout     int
+	// State and UpdateStatus are Lambda's State and LastUpdateStatus: empty
+	// means Active and Successful. They change only by replacing the
+	// function (see prepared), never in place.
+	State, StateReason, StateCode string
+	UpdateStatus, UpdateReason    string
+	Modified                      time.Time
+	Tags                          map[string]string
+	Env                           map[string]string
+	Revision                      string
+	Region                        string
+	Runtime                       string
+	Handler                       string
+	Role                          string
+	Description                   string
+	Name                          string
+	CodeSha                       string
+	Code                          []byte
+	Memory                        int
+	Timeout                       int
 }
 
 func (f *function) arn() string {
@@ -104,8 +110,8 @@ func (f *function) config() map[string]any {
 		"CodeSha256":       f.CodeSha,
 		"Version":          latest,
 		"RevisionId":       f.Revision,
-		"State":            "Active",
-		"LastUpdateStatus": "Successful",
+		"State":            or(f.State, stateActive),
+		"LastUpdateStatus": or(f.UpdateStatus, "Successful"),
 		"PackageType":      "Zip",
 		"Architectures":    []string{"x86_64"},
 		"EphemeralStorage": map[string]any{"Size": 512},
@@ -115,6 +121,12 @@ func (f *function) config() map[string]any {
 		"RuntimeVersionConfig": map[string]any{
 			"RuntimeVersionArn": "arn:aws:lambda:" + f.Region + "::runtime:localaws",
 		},
+	}
+	if f.StateReason != "" {
+		c["StateReason"], c["StateReasonCode"] = f.StateReason, f.StateCode
+	}
+	if f.UpdateReason != "" {
+		c["LastUpdateStatusReason"] = f.UpdateReason
 	}
 	if len(f.Env) > 0 {
 		c["Environment"] = map[string]any{"Variables": f.Env}
@@ -299,6 +311,10 @@ func (s *Service) createFunction(r *http.Request, body []byte) (any, error) {
 	key := f.Region + "|" + f.Name
 	if s.funcs[key] != nil {
 		return nil, errorf(http.StatusConflict, "ResourceConflictException", "Function already exist: %s", f.Name)
+	}
+	if pr, ok := s.exec.(preparer); ok {
+		f.State, f.StateReason, f.StateCode = statePending, "The function is being created.", "Creating"
+		go s.prepare(pr, key, f.Runtime)
 	}
 	s.funcs[key] = f
 	return f.config(), nil
@@ -485,11 +501,18 @@ func (s *Service) update(f *function, change func(c *function) error) (any, erro
 		s.mu.Unlock()
 		return nil, errorf(http.StatusConflict, "ResourceConflictException", "The function was changed concurrently; retry")
 	}
+	pr, prepares := s.exec.(preparer)
+	if prepares && c.Runtime != f.Runtime {
+		c.UpdateStatus, c.UpdateReason = "InProgress", "The function is being updated."
+	}
 	s.funcs[key] = &c
 	p := s.pools[key]
 	delete(s.pools, key)
 	out := c.config()
 	s.mu.Unlock()
+	if c.UpdateStatus == "InProgress" {
+		go s.prepare(pr, key, c.Runtime)
+	}
 	if p != nil {
 		p.close()
 	}
@@ -614,4 +637,56 @@ func errorPayload(kind, msg string) []byte {
 		return []byte(`{"errorType":"Runtime.Unknown"}`)
 	}
 	return b
+}
+
+const (
+	stateActive  = "Active"
+	statePending = "Pending"
+	stateFailed  = "Failed"
+)
+
+// preparer is an Executor that must get a runtime ready (pull its image)
+// before functions using it can run. A function is Pending until then.
+type preparer interface {
+	Prepare(ctx context.Context, runtime string) error
+}
+
+// prepare readies a function's runtime and moves the function from
+// Pending (or an update from InProgress) to where it ends up.
+func (s *Service) prepare(pr preparer, key, runtime string) {
+	err := pr.Prepare(context.Background(), runtime)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cur := s.funcs[key]
+	if cur == nil || cur.Runtime != runtime {
+		return // deleted, or changed again; a later prepare reports
+	}
+	c := *cur
+	switch {
+	case c.State == statePending && err == nil:
+		c.State, c.StateReason, c.StateCode = "", "", ""
+	case c.State == statePending:
+		c.State, c.StateReason, c.StateCode = stateFailed, err.Error(), "InternalError"
+	case err == nil:
+		c.UpdateStatus, c.UpdateReason = "", ""
+	default:
+		c.UpdateStatus, c.UpdateReason = stateFailed, err.Error()
+	}
+	s.funcs[key] = &c
+}
+
+// runnable refuses to invoke a function that is not Active, as Lambda does.
+func runnable(f *function) error {
+	if f.State == "" || f.State == stateActive {
+		return nil
+	}
+	return errorf(http.StatusConflict, "ResourceConflictException",
+		"The operation cannot be performed at this time. The function is currently in the following state: %s", f.State)
+}
+
+func or(s, def string) string {
+	if s == "" {
+		return def
+	}
+	return s
 }

@@ -113,19 +113,31 @@ Open the endpoint in a browser: a browser's unsigned page load of `/` gets the c
 
 ## Lambda
 
-localaws implements the Lambda Runtime API, the interface real Lambda gives a runtime, and runs each execution
-environment as a child process of the server: a `provided` runtime runs the package's `bootstrap`, and Node.js and
-Python functions run through localaws's own runtime clients with the `node` and `python3` on the server's `PATH`.
-An environment starts on a function's first invoke, stays warm for reuse, and stops after ten idle minutes, when
-the function is updated or deleted, and when Lambda is disabled or localaws stops. Function code sees
-`AWS_ENDPOINT_URL` pointing at localaws and test credentials, so an SDK in the function reaches the other services
-with no configuration. Function output is in the `LogType: Tail` result, not yet in CloudWatch Logs.
+localaws implements the Lambda Runtime API, the interface real Lambda gives a runtime, so functions run against the
+same contract they meet in AWS. An execution environment starts on a function's first invoke, stays warm for
+reuse, and stops after ten idle minutes, when the function is updated or deleted, and when Lambda is disabled or
+localaws stops. Function code sees `AWS_ENDPOINT_URL` pointing at localaws and test credentials, so an SDK in the
+function reaches the other services with no configuration. Function output is in the `LogType: Tail` result, not
+yet in CloudWatch Logs.
 
-Today this works with `-runtime process` and `serve`. Running functions as pods in the kind cluster (with the
-public Lambda base images, so a Linux `bootstrap` runs on any host) is the next step (#24); until then, on a
-Mac a `provided` function needs a `bootstrap` built for macOS, and under the kind runtime only `provided`
-functions with a Linux `bootstrap` can run. The Node.js runtime does not bundle the AWS SDK as Lambda's does:
-package it with the function.
+Where a function runs depends on the runtime localaws itself runs in:
+
+- **kind** (`localaws start`): each execution environment is a pod in the `localaws` namespace, running the public
+  AWS Lambda base image for its runtime (`public.ecr.aws/lambda/nodejs:22`, `python:3.13`, `provided:al2023`, ...)
+  with the package in `/var/task`. This is the same runtime as in AWS, so a Linux `bootstrap` (a Go or Rust
+  function) runs on any host, and the AWS SDK the Node.js and Python images bundle is there. The first function
+  on a runtime is `Pending` while the node pulls that image (about 140 MB; a few minutes on a slow link) and then
+  `Active`, as Lambda's functions are while it readies them: `aws lambda wait function-active-v2` and the SDK
+  waiters wait for it, and an invoke before then gets `ResourceConflictException`. The gateway creates the pods
+  with a service account whose Role allows only pods in its namespace, and owns them, so the cluster removes them
+  if the gateway goes away.
+- **process** (`-runtime process`, `serve`): each environment is a child process of the server. A `provided`
+  runtime runs the package's `bootstrap` (so on a Mac it must be built for macOS), and Node.js and Python functions
+  run through localaws's own small runtime clients with the `node` and `python3` on the server's `PATH`, which do
+  not bundle the AWS SDK: package it with the function.
+
+`LOCALAWS_LAMBDA_EXECUTOR` (`-lambda-executor`) chooses between `process` and `kube`; the kind runtime sets
+`kube` for its pod, and `kube` works only inside a cluster.
 
 ## Pointing tools at it
 

@@ -76,12 +76,20 @@ type Gateway struct {
 	enabled  map[string]bool // the services running; see Enable and Disable
 	handlers map[string]http.Handler
 	queue    *sqs.Service // shared by SQS and SNS; see sharedQueue
+
+	// newExecutor makes the executor Lambda runs functions with; see
+	// WithLambdaExecutor.
+	newExecutor func() lambda.Executor
 }
 
 // New returns a gateway serving the named services (all of them if none are named).
-func New(enabled []string, version string, log *slog.Logger) *Gateway {
+func New(enabled []string, version string, log *slog.Logger, opts ...Option) *Gateway {
 	g := &Gateway{
 		enabled: map[string]bool{}, version: version, started: time.Now(), log: log, console: console.Handler(),
+		newExecutor: func() lambda.Executor { return lambda.NewProcessExecutor() },
+	}
+	for _, o := range opts {
+		o(g)
 	}
 	if len(enabled) == 0 {
 		enabled = Services
@@ -120,7 +128,7 @@ func (g *Gateway) build(name string) http.Handler {
 	case svcKMS:
 		return kms.New()
 	case svcLambda:
-		return lambda.New(lambda.NewProcessExecutor())
+		return lambda.New(g.newExecutor())
 	case svcLogs:
 		return logs.New()
 	case svcS3:
@@ -489,4 +497,13 @@ func logService(name string) string {
 func logSafe(s string) string {
 	s = strings.ReplaceAll(s, "\n", `\n`)
 	return strings.ReplaceAll(s, "\r", `\r`)
+}
+
+// Option configures a Gateway.
+type Option func(*Gateway)
+
+// WithLambdaExecutor sets how Lambda runs functions: f makes the executor
+// each time Lambda is enabled or reset. The default runs them as processes.
+func WithLambdaExecutor(f func() lambda.Executor) Option {
+	return func(g *Gateway) { g.newExecutor = f }
 }

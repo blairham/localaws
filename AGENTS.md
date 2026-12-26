@@ -28,7 +28,7 @@ go test ./internal/gateway -run TestDynamoDB -v
 
 ```
 cmd/localaws/         the CLI: start (-runtime kind|process), stop, status, logs, reset, env, services, enable, disable, serve, version
-internal/kindrt/      the kind runtime: cluster, image load, the gateway's Deployment and Service, logs
+internal/kindrt/      the kind runtime: cluster, image load, the gateway's Deployment, Service and its Lambda service account and Role, logs
 internal/gateway/     the edge router; sdk_test.go drives every service with the real AWS SDK for Go
 internal/console/     serves the embedded web console at / to browsers (IsPageLoad), assets under /_localaws/ui/; a placeholder when unbuilt
 web/                  the console: React + Cloudscape + AWS SDK v3, calling the real APIs on the same origin
@@ -39,7 +39,7 @@ internal/sns/         query protocol; delivers to sqs in-process and to http(s) 
 internal/dynamodb/    JSON; value.go (attribute values), expr.go (expression parser and evaluator)
 internal/iam/         query protocol; global (no region in ARNs); principals.go, policies.go; nothing is enforced
 internal/kms/         JSON (TrentService); real crypto in crypto.go (the "lkms" ciphertext format names its key); grants.go
-internal/lambda/      REST-JSON; runtime.go is the Lambda Runtime API and the pools of execution environments; executor.go runs them (ProcessExecutor: child processes, with the embedded bootstrap/ runtime clients for Node.js and Python)
+internal/lambda/      REST-JSON; runtime.go is the Lambda Runtime API and the pools of execution environments; executor.go runs them: ProcessExecutor (child processes, with the embedded bootstrap/ runtime clients for Node.js and Python) and, in kube.go, KubeExecutor (pods on the AWS Lambda base images, created over the Kubernetes REST API, so the server stays stdlib only; its end-to-end test is `TestLambdaKindE2E`, run by hand against a kind cluster)
 internal/logs/        JSON (Logs_20140328); filter.go is the filter-pattern engine (terms, %regex%, JSON); filters.go stores metric and subscription filters
 internal/secretsmanager/, internal/ssm/, internal/sts/
 ```

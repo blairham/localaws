@@ -194,6 +194,14 @@ func environment(spec Spec, task, tmp string) []string {
 			env = append(env, kv)
 		}
 	}
+	env = append(env, lambdaEnv(spec, task, task)...)
+	return append(env, "TMPDIR="+tmp, "PYTHONUNBUFFERED=1")
+}
+
+// lambdaEnv is what Lambda puts in a function's environment: the
+// function's own variables, then the ones Lambda sets, which win.
+func lambdaEnv(spec Spec, task, runtimeDir string) []string {
+	env := make([]string, 0, len(spec.Env)+20)
 	for k, v := range spec.Env {
 		env = append(env, k+"="+v)
 	}
@@ -201,7 +209,7 @@ func environment(spec Spec, task, tmp string) []string {
 		"AWS_LAMBDA_RUNTIME_API="+spec.API,
 		"_HANDLER="+spec.Handler,
 		"LAMBDA_TASK_ROOT="+task,
-		"LAMBDA_RUNTIME_DIR="+task,
+		"LAMBDA_RUNTIME_DIR="+runtimeDir,
 		"AWS_EXECUTION_ENV=AWS_Lambda_"+spec.Runtime,
 		"AWS_LAMBDA_FUNCTION_NAME="+spec.Function,
 		"AWS_LAMBDA_FUNCTION_VERSION="+latest,
@@ -214,8 +222,6 @@ func environment(spec Spec, task, tmp string) []string {
 		"AWS_SECRET_ACCESS_KEY=test",
 		"AWS_SESSION_TOKEN=test",
 		"AWS_ENDPOINT_URL="+spec.Endpoint,
-		"TMPDIR="+tmp,
-		"PYTHONUNBUFFERED=1",
 		"TZ=:UTC",
 	)
 }
