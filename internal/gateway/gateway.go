@@ -491,9 +491,11 @@ func logSafe(s string) string {
 func (g *Gateway) unknownService(w http.ResponseWriter, svc string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusNotImplemented)
+	// The name is the caller's, so its line breaks are escaped: CodeQL's taint
+	// tracking follows anything written here into the logged status (#16).
 	msg := map[string]string{
 		"__type":  "InternalFailure",
-		"message": "localaws does not emulate the " + svc + " service (or it is not enabled)",
+		"message": "localaws does not emulate the " + logSafe(svc) + " service (or it is not enabled)",
 	}
 	if err := json.NewEncoder(w).Encode(msg); err != nil {
 		g.log.Debug("writing response", "error", err)
