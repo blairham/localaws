@@ -16,6 +16,8 @@ import { IAMRole, IAMRoles } from "./pages/IAMRoles";
 import { IAMUser, IAMUsers } from "./pages/IAMUsers";
 import { Home } from "./pages/Home";
 import { KMSKey, KMSKeys } from "./pages/KMSKeys";
+import { LambdaFunction } from "./pages/LambdaFunction";
+import { LambdaFunctions } from "./pages/LambdaFunctions";
 import { LogGroup } from "./pages/LogGroup";
 import { LogGroups } from "./pages/LogGroups";
 import { LogStream } from "./pages/LogStream";
@@ -36,6 +38,7 @@ export const consolePages: Record<string, { title: string; path: string }> = {
   dynamodb: { title: "DynamoDB", path: "/dynamodb/tables" },
   iam: { title: "IAM", path: "/iam/users" },
   kms: { title: "Key Management Service", path: "/kms/keys" },
+  lambda: { title: "Lambda", path: "/lambda/functions" },
   logs: { title: "CloudWatch Logs", path: "/logs/groups" },
   s3: { title: "S3", path: "/s3/buckets" },
   secretsmanager: { title: "Secrets Manager", path: "/secretsmanager/secrets" },
@@ -141,6 +144,8 @@ export function App() {
             <Route path="/kms/keys/:key" element={<KMSKey />} />
             <Route path="/sns/topics" element={<SNSTopics />} />
             <Route path="/sns/topics/:topic" element={<SNSTopic />} />
+            <Route path="/lambda/functions" element={<LambdaFunctions />} />
+            <Route path="/lambda/functions/:function" element={<LambdaFunction />} />
             <Route path="*" element={<NotFound />} />
           </Routes>
         }
