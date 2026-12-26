@@ -11,6 +11,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"os"
 	"os/exec"
 	"strings"
 	"sync"
@@ -49,6 +50,9 @@ func zipOf(t *testing.T, files map[string]string) []byte {
 func needs(t *testing.T, bin string) {
 	t.Helper()
 	if _, err := exec.LookPath(bin); err != nil {
+		if os.Getenv("CI") != "" {
+			t.Fatalf("%s is not installed; CI must run the Lambda tests, not skip them", bin)
+		}
 		t.Skipf("%s is not installed; the process executor runs functions with it", bin)
 	}
 }
