@@ -42,6 +42,8 @@ usage:
   localaws reset              discard every resource in a running instance
   localaws env                print the environment that points AWS tools at localaws
   localaws services           list the services localaws emulates
+  localaws enable   <svc>...  start services in a running localaws (no restart)
+  localaws disable  <svc>...  stop services in a running localaws, discarding their state
   localaws serve    [flags]   run the server in the foreground (what the cluster's pod runs)
   localaws version            print the version
 
@@ -49,7 +51,7 @@ environment:
   LOCALAWS_RUNTIME    where start runs localaws: kind (default) or process
   LOCALAWS_LISTEN     address to publish on (default :4566)
   LOCALAWS_ENDPOINT   where the client commands find localaws (default http://localhost:4566)
-  LOCALAWS_SERVICES   comma-separated services to run (default: all)
+  LOCALAWS_SERVICES   comma-separated services to run (default: a .localaws.yaml's, else all)
   LOCALAWS_IMAGE      the image the kind runtime runs (default localaws:<version>, else ghcr.io)
   LOCALAWS_CLUSTER    the kind cluster's name (default localaws)
 
@@ -78,6 +80,8 @@ func main() {
 		err = runReset()
 	case "env":
 		runEnv()
+	case "enable", "disable":
+		err = runChange(os.Args[1], args)
 	case "services":
 		for _, s := range gateway.Services {
 			fmt.Println(s)
@@ -130,7 +134,7 @@ type serveConfig struct {
 func (c *serveConfig) register(fs *flag.FlagSet) {
 	fs.StringVar(&c.listen, "listen", envOr("LOCALAWS_LISTEN", ":4566"), "address to listen on")
 	fs.StringVar(&c.services, "services", envOr("LOCALAWS_SERVICES", ""),
-		"comma-separated services to run (default: all)")
+		"comma-separated services to run (default: .localaws.yaml's services, else all)")
 	fs.StringVar(&c.logFormat, "log-format", "text", "request log format: text or json")
 	fs.BoolVar(&c.quiet, "quiet", false, "log only errors")
 }
@@ -165,6 +169,9 @@ func runServe(args []string) error {
 	var c serveConfig
 	c.register(fs)
 	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if _, err := c.resolveServices(); err != nil {
 		return err
 	}
 	return serve(c)

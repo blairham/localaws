@@ -43,9 +43,23 @@ localaws logs     [-f]      print localaws's log
 localaws reset              discard every resource in a running instance
 localaws env                print the environment that points AWS tools at localaws
 localaws services           list the services localaws emulates
+localaws enable   <svc>...  start services in a running localaws, without a restart
+localaws disable  <svc>...  stop services in a running localaws, discarding their state
 localaws serve    [flags]   run the server in the foreground (what the cluster's pod runs)
 localaws version            print the version
 ```
+
+## Choosing services
+
+Run only what a project needs. Put a `.localaws.yaml` at the root of the project:
+
+```yaml
+services: [s3, sqs, logs]
+```
+
+`localaws start` (and `serve`) anywhere under that directory runs just those services. A service that is not running answers `InternalFailure` rather than pretending. `-services s3,sqs` or `LOCALAWS_SERVICES` override the file; with none of the three, every service runs. Only running services are ever built, so the ones you leave out cost nothing.
+
+Change the set without a restart with `localaws enable dynamodb` and `localaws disable sqs`, or with the toggles on the console's home page. Disabling a service discards its resources; the file stays the lasting choice. (SNS delivers into SQS, so SQS's queues survive SQS being disabled while SNS still runs.)
 
 ## Runtimes
 

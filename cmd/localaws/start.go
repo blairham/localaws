@@ -41,6 +41,13 @@ func runStart(args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	from, err := c.resolveServices()
+	if err != nil {
+		return err
+	}
+	if from != "" {
+		fmt.Printf("services from %s: %s\n", from, c.services)
+	}
 	if _, err := c.enabled(); err != nil {
 		return err
 	}

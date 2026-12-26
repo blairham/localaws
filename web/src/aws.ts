@@ -84,3 +84,15 @@ export function formatTime(t: Date | number | undefined): string {
   if (t === undefined) return "-";
   return new Date(t).toLocaleString();
 }
+
+/** setServices starts or stops services in the running localaws; it returns their states afterwards. */
+export async function setServices(change: { enable?: string[]; disable?: string[] }): Promise<Record<string, string>> {
+  const r = await fetch(`${endpoint}/_localaws/services`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(change),
+  });
+  const out = await r.json();
+  if (!r.ok) throw new Error(out.error ?? `changing services failed: ${r.status}`);
+  return out.services;
+}
