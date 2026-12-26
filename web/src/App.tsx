@@ -11,6 +11,9 @@ import { accountId, regions, reset } from "./aws";
 import { href, useConsole, useFollow } from "./context";
 import { DynamoDBTable } from "./pages/DynamoDBTable";
 import { DynamoDBTables } from "./pages/DynamoDBTables";
+import { EventBuses } from "./pages/EventBuses";
+import { EventBusPage } from "./pages/EventBus";
+import { EventRule } from "./pages/EventRule";
 import { IAMPolicies, IAMPolicy } from "./pages/IAMPolicies";
 import { IAMRole, IAMRoles } from "./pages/IAMRoles";
 import { IAMUser, IAMUsers } from "./pages/IAMUsers";
@@ -36,6 +39,7 @@ import { SQSQueues } from "./pages/SQSQueues";
 // appear on the home page with their status but no link yet.
 export const consolePages: Record<string, { title: string; path: string }> = {
   dynamodb: { title: "DynamoDB", path: "/dynamodb/tables" },
+  events: { title: "EventBridge", path: "/events/buses" },
   iam: { title: "IAM", path: "/iam/users" },
   kms: { title: "Key Management Service", path: "/kms/keys" },
   lambda: { title: "Lambda", path: "/lambda/functions" },
@@ -146,6 +150,9 @@ export function App() {
             <Route path="/sns/topics/:topic" element={<SNSTopic />} />
             <Route path="/lambda/functions" element={<LambdaFunctions />} />
             <Route path="/lambda/functions/:function" element={<LambdaFunction />} />
+            <Route path="/events/buses" element={<EventBuses />} />
+            <Route path="/events/buses/:bus" element={<EventBusPage />} />
+            <Route path="/events/buses/:bus/rules/:rule" element={<EventRule />} />
             <Route path="*" element={<NotFound />} />
           </Routes>
         }
