@@ -240,6 +240,11 @@ func startDetached(c serveConfig) error {
 	if err != nil {
 		return err
 	}
+	// One background instance at a time: a second would take over the pid
+	// file and the log, and the first could then not be stopped.
+	if berr := checkNoBackground(filepath.Join(dir, pidFile)); berr != nil {
+		return berr
+	}
 	logPath := filepath.Join(dir, "localaws.log")
 	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
 	if err != nil {
@@ -258,7 +263,7 @@ func startDetached(c serveConfig) error {
 		return err
 	}
 	pid := cmd.Process.Pid
-	if err := os.WriteFile(filepath.Join(dir, "localaws.pid"), []byte(strconv.Itoa(pid)), 0o644); err != nil {
+	if err := writePidFile(filepath.Join(dir, pidFile), pid, base); err != nil {
 		return err
 	}
 	_ = cmd.Process.Release()
@@ -275,13 +280,9 @@ func startDetached(c serveConfig) error {
 
 // stopProcess stops the background process whose pid file is at pidPath.
 func stopProcess(pidPath string) error {
-	raw, err := os.ReadFile(pidPath)
+	pid, _, err := readPidFile(pidPath)
 	if err != nil {
 		return err
-	}
-	pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
-	if err != nil {
-		return fmt.Errorf("bad pid file %s", pidPath)
 	}
 	proc, err := os.FindProcess(pid)
 	if err == nil {

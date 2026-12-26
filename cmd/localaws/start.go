@@ -151,7 +151,7 @@ func processFiles() (pidPath, logPath string, running bool, err error) {
 	if err != nil {
 		return "", "", false, err
 	}
-	pidPath, logPath = filepath.Join(dir, "localaws.pid"), filepath.Join(dir, "localaws.log")
+	pidPath, logPath = filepath.Join(dir, pidFile), filepath.Join(dir, "localaws.log")
 	_, err = os.Stat(pidPath)
 	switch {
 	case err == nil:
