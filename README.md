@@ -24,6 +24,7 @@ aws dynamodb list-tables
 | **SNS** | Topics (standard and FIFO); subscriptions to SQS queues and HTTP/HTTPS endpoints; raw delivery; filter policies (attributes or body); publish and publish batch; tags |
 | **DynamoDB** | Tables with hash and range keys; global and local secondary indexes; Put/Get/Update/Delete with condition expressions; Query and Scan with key conditions, filters, projections, pagination and parallel segments; batch write and get; TransactWriteItems and TransactGetItems; TTL; tags |
 | **IAM** | Users (with paths, renames and tags); access keys (two per user, active/inactive); groups and membership; roles (trust policy, description, max session, tags); instance profiles; managed policies with up to five versions and a default; attach/detach to users, groups and roles, including any AWS managed policy ARN; inline policies; ListEntitiesForPolicy; Marker/MaxItems pagination; the delete ordering IAM enforces (DeleteConflict). Policies are stored, never enforced |
+| **KMS** | Real cryptography: symmetric keys (AES-256-GCM, encryption context bound, ciphertexts decrypt without a KeyId, rotation keeps old material); RSA encrypt/decrypt (OAEP) and sign/verify (PSS, PKCS#1 v1.5); ECDSA P-256/384/521 sign/verify; HMAC keys (GenerateMac, VerifyMac); GetPublicKey; data keys and GenerateRandom; ReEncrypt; aliases, including AWS managed `alias/aws/*` keys made on first use; enable, disable, scheduled deletion; key policies, rotation (yearly or on demand), grants and tags. Policies and grants are stored, never enforced |
 | **Secrets Manager** | Create, get, put, update, describe, list (with filters), delete with recovery window, restore; versions and staging labels; binary secrets; tags; random passwords |
 | **SSM Parameter Store** | String, StringList, SecureString; versions and `name:N` selectors; history; GetParametersByPath (recursive, paginated); describe with filters; tags |
 | **STS** | GetCallerIdentity, AssumeRole, AssumeRoleWithWebIdentity, GetSessionToken (fake credentials, remembered by GetCallerIdentity) |
@@ -87,6 +88,7 @@ provider "aws" {
   endpoints {
     dynamodb       = "http://localhost:4566"
     iam            = "http://localhost:4566"
+    kms            = "http://localhost:4566"
     s3             = "http://localhost:4566"
     secretsmanager = "http://localhost:4566"
     sns            = "http://localhost:4566"
@@ -105,6 +107,7 @@ on any SDK warning, such as a checksum it cannot verify), plus unit tests.
 ## Not yet
 
 IAM policy enforcement (and IAM's permissions boundaries, OIDC/SAML providers, server certificates, service-linked
-roles and AWS managed policy documents), SigV4 signature checking, persistence across restarts, S3 object versioning,
-DynamoDB Streams, SQS's legacy query protocol, and the next services on the list (#5): KMS, Lambda, CloudWatch Logs,
-EventBridge, Kinesis, ECR.
+roles and AWS managed policy documents), KMS's imported key material, custom key stores, multi-Region keys, data key
+pairs and key agreement, SigV4 signature checking, persistence across restarts, S3 object versioning, DynamoDB
+Streams, SQS's legacy query protocol, and the next services on the list (#5): Lambda, CloudWatch Logs, EventBridge,
+Kinesis, ECR.

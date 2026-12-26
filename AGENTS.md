@@ -34,6 +34,7 @@ internal/sqs/         JSON protocol (what current SDKs speak; the old query prot
 internal/sns/         query protocol; delivers to sqs in-process and to http(s) endpoints
 internal/dynamodb/    JSON; value.go (attribute values), expr.go (expression parser and evaluator)
 internal/iam/         query protocol; global (no region in ARNs); principals.go, policies.go; nothing is enforced
+internal/kms/         JSON (TrentService); real crypto in crypto.go (the "lkms" ciphertext format names its key); grants.go
 internal/secretsmanager/, internal/ssm/, internal/sts/
 ```
 
