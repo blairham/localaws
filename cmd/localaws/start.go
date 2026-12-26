@@ -87,7 +87,7 @@ func startKind(c serveConfig, image, cluster string) error {
 	for range 150 {
 		if _, err := fetchHealthAt(base); err == nil {
 			fmt.Printf("localaws is running at %s in kind cluster %q (image %s)\n", base, cluster, image)
-			fmt.Printf("console: %s/_localaws/ui/\n", base)
+			fmt.Printf("console: %s/\n", base)
 			return nil
 		}
 		select {
