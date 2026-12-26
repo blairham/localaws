@@ -312,25 +312,21 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	svc := serviceOf(r)
 	ctx, op := awsproto.WithOperation(r.Context())
 	r = r.WithContext(ctx)
-	rec := &recorder{ResponseWriter: w}
-
 	g.mu.RLock()
 	handler, ok := g.handlers[svc]
 	g.mu.RUnlock()
-	if !ok {
-		rec.Header().Set("Content-Type", "application/json")
-		rec.WriteHeader(http.StatusNotImplemented)
-		msg := map[string]string{
-			"__type":  "InternalFailure",
-			"message": "localaws does not emulate the " + svc + " service (or it is not enabled)",
-		}
-		if err := json.NewEncoder(rec).Encode(msg); err != nil {
-			g.log.Debug("writing response", "error", err)
-		}
-	} else {
+	var status int
+	if ok {
+		rec := &recorder{ResponseWriter: w}
 		handler.ServeHTTP(rec, r)
+		status = rec.status
+	} else {
+		// Written directly, not through a recorder: the status logged below is
+		// this constant, not a value read back from a response carrying
+		// request data.
+		status = http.StatusNotImplemented
+		g.unknownService(w, svc)
 	}
-	status := rec.status
 	if status == 0 {
 		status = http.StatusOK
 	}
@@ -489,4 +485,17 @@ func logService(name string) string {
 func logSafe(s string) string {
 	s = strings.ReplaceAll(s, "\n", `\n`)
 	return strings.ReplaceAll(s, "\r", `\r`)
+}
+
+// unknownService answers a request for a service that is not running.
+func (g *Gateway) unknownService(w http.ResponseWriter, svc string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusNotImplemented)
+	msg := map[string]string{
+		"__type":  "InternalFailure",
+		"message": "localaws does not emulate the " + svc + " service (or it is not enabled)",
+	}
+	if err := json.NewEncoder(w).Encode(msg); err != nil {
+		g.log.Debug("writing response", "error", err)
+	}
 }
