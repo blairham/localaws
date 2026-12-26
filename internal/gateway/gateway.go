@@ -9,8 +9,10 @@ package gateway
 
 import (
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -49,7 +51,6 @@ var Services = []string{svcDynamoDB, svcIAM, svcKMS, svcLogs, svcS3, svcSecretsM
 
 // Gateway is the edge router.
 type Gateway struct {
-	enabled map[string]bool
 	version string
 	started time.Time
 	log     *slog.Logger
@@ -57,7 +58,9 @@ type Gateway struct {
 	console http.Handler
 
 	mu       sync.RWMutex
+	enabled  map[string]bool // the services running; see Enable and Disable
 	handlers map[string]http.Handler
+	queue    *sqs.Service // shared by SQS and SNS; see sharedQueue
 }
 
 // New returns a gateway serving the named services (all of them if none are named).
@@ -77,27 +80,104 @@ func New(enabled []string, version string, log *slog.Logger) *Gateway {
 
 // Reset discards every service's state.
 func (g *Gateway) Reset() {
-	q := sqs.New()
-	h := map[string]http.Handler{
-		svcDynamoDB:       dynamodb.New(),
-		svcIAM:            iam.New(),
-		svcKMS:            kms.New(),
-		svcLogs:           logs.New(),
-		svcS3:             s3.New(),
-		svcSecretsManager: secretsmanager.New(),
-		svcSNS:            sns.New(q),
-		svcSQS:            q,
-		svcSSM:            ssm.New(),
-		svcSTS:            sts.New(),
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.queue = nil
+	g.handlers = map[string]http.Handler{}
+	for name := range g.enabled {
+		g.handlers[name] = g.build(name)
 	}
-	for name := range h {
-		if !g.enabled[name] {
-			delete(h, name)
-		}
+}
+
+// build makes a fresh service. Only enabled services are ever built, so a
+// service nobody asked for costs nothing; a service with heavy backing
+// resources must likewise start them here, not before. It is called with
+// g.mu held.
+func (g *Gateway) build(name string) http.Handler {
+	switch name {
+	case svcDynamoDB:
+		return dynamodb.New()
+	case svcIAM:
+		return iam.New()
+	case svcKMS:
+		return kms.New()
+	case svcLogs:
+		return logs.New()
+	case svcS3:
+		return s3.New()
+	case svcSecretsManager:
+		return secretsmanager.New()
+	case svcSNS:
+		return sns.New(g.sharedQueue())
+	case svcSQS:
+		return g.sharedQueue()
+	case svcSSM:
+		return ssm.New()
+	case svcSTS:
+		return sts.New()
+	}
+	panic("gateway: no constructor for service " + name)
+}
+
+// sharedQueue is the SQS that SNS delivers into, made when the first of the
+// two is enabled, so the queues an SNS topic sends to are the ones SQS
+// clients see. It is called with g.mu held.
+func (g *Gateway) sharedQueue() *sqs.Service {
+	if g.queue == nil {
+		g.queue = sqs.New()
+	}
+	return g.queue
+}
+
+// Enable starts services that are not running, with empty state. Unknown
+// names change nothing and are an error.
+func (g *Gateway) Enable(names ...string) error {
+	if err := known(names); err != nil {
+		return err
 	}
 	g.mu.Lock()
-	g.handlers = h
-	g.mu.Unlock()
+	defer g.mu.Unlock()
+	for _, name := range names {
+		if !g.enabled[name] {
+			g.enabled[name] = true
+			g.handlers[name] = g.build(name)
+		}
+	}
+	return nil
+}
+
+// Disable stops services and discards their state. SQS's queues outlive
+// SQS while SNS is enabled, since SNS delivers into them.
+func (g *Gateway) Disable(names ...string) error {
+	if err := known(names); err != nil {
+		return err
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for _, name := range names {
+		delete(g.enabled, name)
+		delete(g.handlers, name)
+	}
+	if !g.enabled[svcSQS] && !g.enabled[svcSNS] {
+		g.queue = nil
+	}
+	return nil
+}
+
+// UnknownServiceError names a service localaws does not have.
+type UnknownServiceError struct{ Name string }
+
+func (e *UnknownServiceError) Error() string {
+	return fmt.Sprintf("unknown service %q (see `localaws services`)", e.Name)
+}
+
+func known(names []string) error {
+	for _, n := range names {
+		if !slices.Contains(Services, n) {
+			return &UnknownServiceError{Name: n}
+		}
+	}
+	return nil
 }
 
 // targetPrefixes maps X-Amz-Target prefixes to services.
@@ -284,6 +364,10 @@ func (g *Gateway) serveInternal(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case path == "/health" && (r.Method == http.MethodGet || r.Method == http.MethodHead):
 		_ = json.NewEncoder(w).Encode(g.health())
+	case path == "/services" && r.Method == http.MethodGet:
+		g.writeJSON(w, http.StatusOK, map[string]any{"services": g.health().Services})
+	case path == "/services" && r.Method == http.MethodPost:
+		g.changeServices(w, r)
 	case path == "/reset" && r.Method == http.MethodPost:
 		g.Reset()
 		g.log.Info("state reset")
@@ -296,10 +380,50 @@ func (g *Gateway) serveInternal(w http.ResponseWriter, r *http.Request) {
 
 // Enabled returns the enabled services, sorted.
 func (g *Gateway) Enabled() []string {
+	g.mu.RLock()
+	defer g.mu.RUnlock()
 	var out []string
 	for s := range g.enabled {
 		out = append(out, s)
 	}
 	sort.Strings(out)
 	return out
+}
+
+// ServiceChange is the body of POST /_localaws/services: services to start
+// and services to stop (and discard the state of).
+type ServiceChange struct {
+	Enable  []string `json:"enable,omitempty"`
+	Disable []string `json:"disable,omitempty"`
+}
+
+func (g *Gateway) changeServices(w http.ResponseWriter, r *http.Request) {
+	var c ServiceChange
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&c); err != nil {
+		g.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "the body must be JSON: " + err.Error()})
+		return
+	}
+	// Check every name before changing anything, so a typo changes nothing.
+	err := known(append(slices.Clone(c.Enable), c.Disable...))
+	if err == nil {
+		err = g.Enable(c.Enable...)
+	}
+	if err == nil {
+		err = g.Disable(c.Disable...)
+	}
+	if err != nil {
+		g.writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	g.log.Info("services changed", "enabled", strings.Join(c.Enable, ","), "disabled", strings.Join(c.Disable, ","))
+	g.writeJSON(w, http.StatusOK, map[string]any{"services": g.health().Services})
+}
+
+// writeJSON writes v as an internal endpoint's answer.
+func (g *Gateway) writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	if err := json.NewEncoder(w).Encode(v); err != nil {
+		g.log.Debug("writing response", "error", err)
+	}
 }

@@ -8,9 +8,11 @@ import Link from "@cloudscape-design/components/link";
 import SpaceBetween from "@cloudscape-design/components/space-between";
 import StatusIndicator from "@cloudscape-design/components/status-indicator";
 import Table from "@cloudscape-design/components/table";
+import Toggle from "@cloudscape-design/components/toggle";
+import { useState } from "react";
 
 import { consolePages } from "../App";
-import { endpoint, health } from "../aws";
+import { endpoint, health, setServices } from "../aws";
 import { href, useBreadcrumbs, useConsole, useFollow, useLoad } from "../context";
 
 // Display names for every service localaws emulates; the gateway's health
@@ -30,9 +32,24 @@ const serviceNames: Record<string, string> = {
 
 export function Home() {
   useBreadcrumbs([]);
-  const { region } = useConsole();
+  const { region, notify, fail } = useConsole();
   const follow = useFollow();
-  const { data, loading } = useLoad(health, []);
+  const { data, loading, reload } = useLoad(health, []);
+  const [busy, setBusy] = useState("");
+  const toggle = async (id: string, on: boolean) => {
+    const name = serviceNames[id] ?? id;
+    if (!on && !window.confirm(`Stop ${name}? Its resources are discarded.`)) return;
+    setBusy(id);
+    try {
+      await setServices(on ? { enable: [id] } : { disable: [id] });
+      notify("success", `${name} ${on ? "started" : "stopped"}.`);
+      reload();
+    } catch (e) {
+      fail(e);
+    } finally {
+      setBusy("");
+    }
+  };
   const services = Object.entries(data?.services ?? {}).map(([id, status]) => ({ id, status }));
   const env = `export AWS_ENDPOINT_URL=${endpoint}\nexport AWS_REGION=${region}\nexport AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test`;
 
@@ -95,6 +112,18 @@ export function Home() {
                 ) : (
                   <StatusIndicator type="stopped">Disabled</StatusIndicator>
                 ),
+            },
+            {
+              id: "enabled",
+              header: "Enabled",
+              cell: (s) => (
+                <Toggle
+                  checked={s.status === "running"}
+                  disabled={busy === s.id}
+                  ariaLabel={`Enable ${serviceNames[s.id] ?? s.id}`}
+                  onChange={(e) => toggle(s.id, e.detail.checked)}
+                />
+              ),
             },
             {
               id: "console",
