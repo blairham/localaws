@@ -25,6 +25,7 @@ aws dynamodb list-tables
 | **DynamoDB** | Tables with hash and range keys; global and local secondary indexes; Put/Get/Update/Delete with condition expressions; Query and Scan with key conditions, filters, projections, pagination and parallel segments; batch write and get; TransactWriteItems and TransactGetItems; TTL; tags |
 | **IAM** | Users (with paths, renames and tags); access keys (two per user, active/inactive); groups and membership; roles (trust policy, description, max session, tags); instance profiles; managed policies with up to five versions and a default; attach/detach to users, groups and roles, including any AWS managed policy ARN; inline policies; ListEntitiesForPolicy; Marker/MaxItems pagination; the delete ordering IAM enforces (DeleteConflict). Policies are stored, never enforced |
 | **KMS** | Real cryptography: symmetric keys (AES-256-GCM, encryption context bound, ciphertexts decrypt without a KeyId, rotation keeps old material); RSA encrypt/decrypt (OAEP) and sign/verify (PSS, PKCS#1 v1.5); ECDSA P-256/384/521 sign/verify; HMAC keys (GenerateMac, VerifyMac); GetPublicKey; data keys and GenerateRandom; ReEncrypt; aliases, including AWS managed `alias/aws/*` keys made on first use; enable, disable, scheduled deletion; key policies, rotation (yearly or on demand), grants and tags. Policies and grants are stored, never enforced |
+| **Lambda** | Functions from zip packages that really run: Node.js 18-22, Python 3.9-3.13 and `provided` (a `bootstrap`) runtimes, through the Lambda Runtime API; create, get, list, update code and configuration, delete; Invoke (RequestResponse, Event, DryRun) with `LogType: Tail`, handled and unhandled function errors, timeouts (`Task timed out after N seconds`) and init errors; environment variables; `AWS_ENDPOINT_URL` set so function code reaches localaws; warm environments reused, up to 10 at once per function; tags. See [Lambda](#lambda) for how functions run |
 | **CloudWatch Logs** | Log groups (retention, KMS key, class, tags) and streams; PutLogEvents (sorted on arrival; events over 14 days old, past retention or 2 hours ahead are refused by index, as AWS does); GetLogEvents from the head or the tail, with forward and backward tokens that end the SDK paginator; FilterLogEvents across streams with filter patterns: terms, "phrases", `?alternatives`, `-exclusions`, `%regex%` and JSON (`{ $.level = "error" && $.ms > 100 }`); TestMetricFilter; metric and subscription filters, stored but publishing and delivering nothing. Space-delimited patterns and Logs Insights queries are not supported, and retention is not enforced on stored events |
 | **Secrets Manager** | Create, get, put, update, describe, list (with filters), delete with recovery window, restore; versions and staging labels; binary secrets; tags; random passwords |
 | **SSM Parameter Store** | String, StringList, SecureString; versions and `name:N` selectors; history; GetParametersByPath (recursive, paginated); describe with filters; tags |
@@ -99,6 +100,22 @@ A web console at **http://localhost:4566/**, built on [Cloudscape](https://cloud
 
 Open the endpoint in a browser: a browser's unsigned page load of `/` gets the console, while signed requests (every SDK and the CLI) still reach S3. Console pages route with the URL fragment (`/#/s3/buckets`), so none can collide with a bucket path. STS is API-only. Release builds and the container image include the console; a source build needs `make ui build` (Node 24), and without it the console serves a page saying so. `make ui-dev` serves it from Vite with hot reload against a localaws on :4566.
 
+## Lambda
+
+localaws implements the Lambda Runtime API, the interface real Lambda gives a runtime, and runs each execution
+environment as a child process of the server: a `provided` runtime runs the package's `bootstrap`, and Node.js and
+Python functions run through localaws's own runtime clients with the `node` and `python3` on the server's `PATH`.
+An environment starts on a function's first invoke, stays warm for reuse, and stops after ten idle minutes, when
+the function is updated or deleted, and when Lambda is disabled or localaws stops. Function code sees
+`AWS_ENDPOINT_URL` pointing at localaws and test credentials, so an SDK in the function reaches the other services
+with no configuration. Function output is in the `LogType: Tail` result, not yet in CloudWatch Logs.
+
+Today this works with `-runtime process` and `serve`. Running functions as pods in the kind cluster (with the
+public Lambda base images, so a Linux `bootstrap` runs on any host) is the next step (#24); until then, on a
+Mac a `provided` function needs a `bootstrap` built for macOS, and under the kind runtime only `provided`
+functions with a Linux `bootstrap` can run. The Node.js runtime does not bundle the AWS SDK as Lambda's does:
+package it with the function.
+
 ## Pointing tools at it
 
 **AWS SDKs and the AWS CLI** read `AWS_ENDPOINT_URL` (`eval "$(localaws env)"`). For S3, use path-style addressing
@@ -142,5 +159,5 @@ on any SDK warning, such as a checksum it cannot verify), plus unit tests.
 IAM policy enforcement (and IAM's permissions boundaries, OIDC/SAML providers, server certificates, service-linked
 roles and AWS managed policy documents), KMS's imported key material, custom key stores, multi-Region keys, data key
 pairs and key agreement, SigV4 signature checking, persistence across restarts, S3 object versioning, DynamoDB
-Streams, SQS's legacy query protocol, CloudWatch Logs Insights, and the next services on the list (#5): Lambda,
-EventBridge, Kinesis, ECR.
+Streams, SQS's legacy query protocol, CloudWatch Logs Insights, Lambda's versions, aliases, layers, function URLs,
+image packages and event source mappings (#24), and the next services on the list (#5): EventBridge, Kinesis, ECR.

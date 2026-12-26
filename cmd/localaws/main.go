@@ -197,6 +197,8 @@ func serve(c serveConfig) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	gw := gateway.New(enabled, Version, log)
+	// Stops what services started, such as Lambda's function runtimes.
+	defer func() { _ = gw.Close() }() //nolint:errcheck // shutting down regardless
 	var lc net.ListenConfig
 	ln, err := lc.Listen(ctx, "tcp", c.listen)
 	if err != nil {

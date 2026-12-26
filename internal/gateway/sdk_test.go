@@ -48,7 +48,16 @@ import (
 
 func setup(t *testing.T) (aws.Config, string) {
 	t.Helper()
-	srv := httptest.NewServer(gateway.New(nil, "test", slog.New(slog.NewTextHandler(io.Discard, nil))))
+	return setupGateway(t, gateway.New(nil, "test", slog.New(slog.DiscardHandler)))
+}
+
+// setupGateway is setup for a gateway the test holds.
+func setupGateway(t *testing.T, gw http.Handler) (aws.Config, string) {
+	t.Helper()
+	if c, ok := gw.(io.Closer); ok {
+		t.Cleanup(func() { _ = c.Close() }) // stops Lambda's function runtimes
+	}
+	srv := httptest.NewServer(gw)
 	t.Cleanup(srv.Close)
 	cfg, err := config.LoadDefaultConfig(context.Background(),
 		config.WithRegion("us-east-1"),
