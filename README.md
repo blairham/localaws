@@ -69,7 +69,7 @@ Run only what a project needs. Put a `.localaws.yaml` at the root of the project
 services: [s3, sqs, logs]
 ```
 
-`localaws start` (and `serve`) anywhere under that directory runs just those services. A service that is not running answers `InternalFailure` rather than pretending. `-services s3,sqs` or `LOCALAWS_SERVICES` override the file; with none of the three, every service runs. Only running services are ever built, so the ones you leave out cost nothing.
+`localaws start` (and `serve`) anywhere under that directory runs just those services. A service that is not running answers `InternalFailure` rather than pretending. `-services s3,sqs` or `LOCALAWS_SERVICES` override the file; without any of them, your user config's `services` run (below), else every service. Only running services are ever built, so the ones you leave out cost nothing.
 
 Change the set without a restart with `localaws enable dynamodb` and `localaws disable sqs`, or with the toggles on the console's home page. Disabling a service discards its resources; the file stays the lasting choice. (SNS delivers into SQS, so SQS's queues survive SQS being disabled while SNS still runs.)
 
@@ -91,6 +91,22 @@ background, for places without docker.
 `LOCALAWS_ENDPOINT` set the runtime, the published address, the services to run, the image, the kind cluster and
 where the client commands find localaws. `GET /_localaws/health` reports each service; `POST /_localaws/reset`
 discards everything.
+
+## Your defaults
+
+`~/.config/localaws/config.yaml` (or `$XDG_CONFIG_HOME/localaws/config.yaml`) holds your own defaults, for every project:
+
+```yaml
+runtime: process         # kind (default) or process
+listen: 127.0.0.1:4600   # where start publishes, and where status, env and reset look
+services: [s3, sqs]      # when neither -services, LOCALAWS_SERVICES nor a .localaws.yaml chooses
+logFormat: json          # text (default) or json
+image: localaws:dev      # the kind runtime's image
+cluster: localaws        # the kind cluster's name
+```
+
+Every key is optional. A flag or its environment variable wins over the file, and a project's `.localaws.yaml` wins
+for services. An unknown key is an error naming the file, so a typo is not silently ignored.
 
 In plain docker: `make image && docker run -p 4566:4566 localaws:dev`.
 

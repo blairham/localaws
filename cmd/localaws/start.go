@@ -31,12 +31,12 @@ func runStart(args []string) error {
 	fs := flag.NewFlagSet("start", flag.ExitOnError)
 	var c serveConfig
 	c.register(fs)
-	runtime := fs.String("runtime", envOr("LOCALAWS_RUNTIME", runtimeKind),
+	runtime := fs.String("runtime", envOr("LOCALAWS_RUNTIME", or(settings.Runtime, runtimeKind)),
 		"where to run localaws: kind (a kind cluster) or process (this machine)")
 	detach := fs.Bool("d", false, "with -runtime=process, run in the background (kind always does)")
-	image := fs.String("image", os.Getenv("LOCALAWS_IMAGE"),
+	image := fs.String("image", envOr("LOCALAWS_IMAGE", settings.Image),
 		"with -runtime=kind, the image to run (default localaws:<version> when built here, else "+releaseImage+")")
-	cluster := fs.String("cluster", envOr("LOCALAWS_CLUSTER", kindrt.DefaultCluster),
+	cluster := fs.String("cluster", envOr("LOCALAWS_CLUSTER", or(settings.Cluster, kindrt.DefaultCluster)),
 		"with -runtime=kind, the kind cluster to run in")
 	if err := fs.Parse(args); err != nil {
 		return err

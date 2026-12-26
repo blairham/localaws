@@ -51,9 +51,14 @@ environment:
   LOCALAWS_RUNTIME    where start runs localaws: kind (default) or process
   LOCALAWS_LISTEN     address to publish on (default :4566)
   LOCALAWS_ENDPOINT   where the client commands find localaws (default http://localhost:4566)
-  LOCALAWS_SERVICES   comma-separated services to run (default: a .localaws.yaml's, else all)
+  LOCALAWS_SERVICES   comma-separated services to run (default: a .localaws.yaml's, else the user config's, else all)
   LOCALAWS_IMAGE      the image the kind runtime runs (default localaws:<version>, else ghcr.io)
   LOCALAWS_CLUSTER    the kind cluster's name (default localaws)
+
+user config:
+  $XDG_CONFIG_HOME/localaws/config.yaml (default ~/.config/localaws/config.yaml) sets your defaults:
+  services, listen, runtime, logFormat, image, cluster; flags, the variables above and a
+  project's .localaws.yaml (for services) win over it
 
 run "localaws <command> -h" for a command's flags
 `
@@ -64,6 +69,12 @@ func main() {
 		os.Exit(2)
 	}
 	var err error
+	// help and version answer even when the user configuration is broken.
+	if settings, err = loadUserConfig(); err != nil &&
+		!slices.Contains([]string{"version", "-v", "--version", "-h", "--help", "help"}, os.Args[1]) {
+		fmt.Fprintln(os.Stderr, "localaws:", err)
+		os.Exit(1)
+	}
 	args := os.Args[2:]
 	switch os.Args[1] {
 	case "start":
@@ -108,7 +119,11 @@ func envOr(name, def string) string {
 }
 
 func endpoint() string {
-	return strings.TrimSuffix(envOr("LOCALAWS_ENDPOINT", "http://localhost:4566"), "/")
+	def := "http://localhost:4566"
+	if settings.Listen != "" {
+		def, _, _, _ = listenURL(settings.Listen) //nolint:errcheck // validated in loadUserConfig
+	}
+	return strings.TrimSuffix(envOr("LOCALAWS_ENDPOINT", def), "/")
 }
 
 // stateDir holds the background instance's pid file and log.
@@ -132,10 +147,10 @@ type serveConfig struct {
 }
 
 func (c *serveConfig) register(fs *flag.FlagSet) {
-	fs.StringVar(&c.listen, "listen", envOr("LOCALAWS_LISTEN", ":4566"), "address to listen on")
+	fs.StringVar(&c.listen, "listen", envOr("LOCALAWS_LISTEN", or(settings.Listen, ":4566")), "address to listen on")
 	fs.StringVar(&c.services, "services", envOr("LOCALAWS_SERVICES", ""),
 		"comma-separated services to run (default: .localaws.yaml's services, else all)")
-	fs.StringVar(&c.logFormat, "log-format", "text", "request log format: text or json")
+	fs.StringVar(&c.logFormat, "log-format", or(settings.LogFormat, "text"), "request log format: text or json")
 	fs.BoolVar(&c.quiet, "quiet", false, "log only errors")
 }
 
