@@ -4,6 +4,16 @@ version: 2
 # See: https://goreleaser.com
 project_name: localaws
 
+# The web console is embedded with go:embed, so it is built before any
+# binary: the archives, the image (which copies the archives' binary) and the
+# bottles all carry it. The runner's preinstalled Node builds it (Vite needs
+# ^20.19 or >=22.12). The test fails the release rather than letting it ship
+# the "console not built" placeholder.
+before:
+  hooks:
+    - make ui
+    - test -f internal/console/dist/index.html
+
 builds:
   - id: localaws
     binary: localaws

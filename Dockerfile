@@ -5,14 +5,25 @@
 # Distroless, static, non-root. Base images are pinned by digest; Renovate
 # moves the pins.
 
+# The web console, embedded into the binary by the build stage. Platform-
+# independent output, so it builds once on the build host.
+FROM --platform=$BUILDPLATFORM node:24.15.0-alpine@sha256:d1b3b4da11eefd5941e7f0b9cf17783fc99d9c6fc34884a665f40a06dbdfc94f AS ui
+WORKDIR /src
+COPY web/package.json web/package-lock.json web/
+RUN --mount=type=cache,target=/root/.npm cd web && npm ci --no-audit --no-fund
+COPY web/ web/
+RUN cd web && npm run build && test -f /src/internal/console/dist/index.html
+
 # Cross-compiles on the build host rather than emulating the target.
 FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1 AS build
 ARG TARGETOS TARGETARCH
 ARG VERSION=dev
 WORKDIR /src
 COPY . .
+COPY --from=ui /src/internal/console/dist/ internal/console/dist/
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
+    test -f internal/console/dist/index.html && \
     CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
     go build -trimpath -ldflags="-s -w -X main.Version=${VERSION}" -o /out/localaws ./cmd/localaws
 
