@@ -1,5 +1,7 @@
 import { CloudWatchLogsClient } from "@aws-sdk/client-cloudwatch-logs";
+import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { S3Client } from "@aws-sdk/client-s3";
+import { SQSClient } from "@aws-sdk/client-sqs";
 
 // The console calls localaws's AWS APIs exactly as any SDK does, on the
 // origin it was served from. Under `npm run dev` it is served by Vite, so it
@@ -44,6 +46,11 @@ export const s3 = (region: string) =>
 
 export const logs = (region: string) =>
   client("logs", region, () => new CloudWatchLogsClient({ region, endpoint, credentials }));
+
+export const sqs = (region: string) => client("sqs", region, () => new SQSClient({ region, endpoint, credentials }));
+
+export const dynamodb = (region: string) =>
+  client("dynamodb", region, () => new DynamoDBClient({ region, endpoint, credentials }));
 
 export interface Health {
   version: string;

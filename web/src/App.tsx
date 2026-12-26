@@ -9,6 +9,8 @@ import { Route, Routes, useLocation } from "react-router-dom";
 
 import { accountId, regions, reset } from "./aws";
 import { href, useConsole, useFollow } from "./context";
+import { DynamoDBTable } from "./pages/DynamoDBTable";
+import { DynamoDBTables } from "./pages/DynamoDBTables";
 import { Home } from "./pages/Home";
 import { LogGroup } from "./pages/LogGroup";
 import { LogGroups } from "./pages/LogGroups";
@@ -16,12 +18,16 @@ import { LogStream } from "./pages/LogStream";
 import { NotFound } from "./pages/NotFound";
 import { S3Bucket } from "./pages/S3Bucket";
 import { S3Buckets } from "./pages/S3Buckets";
+import { SQSQueue } from "./pages/SQSQueue";
+import { SQSQueues } from "./pages/SQSQueues";
 
 // The services with console pages, in the side navigation's order. Others
 // appear on the home page with their status but no link yet.
 export const consolePages: Record<string, { title: string; path: string }> = {
+  dynamodb: { title: "DynamoDB", path: "/dynamodb/tables" },
   logs: { title: "CloudWatch Logs", path: "/logs/groups" },
   s3: { title: "S3", path: "/s3/buckets" },
+  sqs: { title: "SQS", path: "/sqs/queues" },
 };
 
 function useDarkMode(): [boolean, (v: boolean) => void] {
@@ -103,6 +109,10 @@ export function App() {
             <Route path="/logs/groups" element={<LogGroups />} />
             <Route path="/logs/groups/:group" element={<LogGroup />} />
             <Route path="/logs/groups/:group/streams/:stream" element={<LogStream />} />
+            <Route path="/sqs/queues" element={<SQSQueues />} />
+            <Route path="/sqs/queues/:queue" element={<SQSQueue />} />
+            <Route path="/dynamodb/tables" element={<DynamoDBTables />} />
+            <Route path="/dynamodb/tables/:table" element={<DynamoDBTable />} />
             <Route path="*" element={<NotFound />} />
           </Routes>
         }
