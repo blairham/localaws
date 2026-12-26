@@ -33,6 +33,7 @@ aws dynamodb list-tables
 | **S3** | Buckets (create, delete, head, list, location); objects (put, get with ranges and conditions, head, delete, copy, batch delete); ListObjects v1 and v2 with prefixes, delimiters and pagination; multipart uploads (including UploadPartCopy); presigned URLs; object tagging; bucket policy, versioning, tagging, CORS, lifecycle, encryption and other subresources stored as put |
 | **SQS** | Standard and FIFO queues; send, receive, delete (single and batch); visibility timeouts; delays; long polling; message attributes; dead-letter redrive; purge; tags |
 | **SNS** | Topics (standard and FIFO); subscriptions to SQS queues and HTTP/HTTPS endpoints; raw delivery; filter policies (attributes or body); publish and publish batch; tags |
+| **EventBridge** | Event buses, with a `default` bus in every region; rules with the full event pattern language (exact values, prefix, suffix, equals-ignore-case, wildcard, anything-but, numeric ranges, exists, cidr, `$or`), validated at PutRule; enable, disable, delete; targets with Input, InputPath and InputTransformer; PutEvents delivers each event to the targets of every rule it matches before it returns: SQS queues (standard and FIFO) and SNS topics; TestEventPattern; tags. Lambda targets and scheduled rules are not supported yet |
 | **DynamoDB** | Tables with hash and range keys; global and local secondary indexes; Put/Get/Update/Delete with condition expressions; Query and Scan with key conditions, filters, projections, pagination and parallel segments; batch write and get; TransactWriteItems and TransactGetItems; TTL; tags |
 | **IAM** | Users (with paths, renames and tags); access keys (two per user, active/inactive); groups and membership; roles (trust policy, description, max session, tags); instance profiles; managed policies with up to five versions and a default; attach/detach to users, groups and roles, including any AWS managed policy ARN; inline policies; ListEntitiesForPolicy; Marker/MaxItems pagination; the delete ordering IAM enforces (DeleteConflict). Policies are stored, never enforced |
 | **KMS** | Real cryptography: symmetric keys (AES-256-GCM, encryption context bound, ciphertexts decrypt without a KeyId, rotation keeps old material); RSA encrypt/decrypt (OAEP) and sign/verify (PSS, PKCS#1 v1.5); ECDSA P-256/384/521 sign/verify; HMAC keys (GenerateMac, VerifyMac); GetPublicKey; data keys and GenerateRandom; ReEncrypt; aliases, including AWS managed `alias/aws/*` keys made on first use; enable, disable, scheduled deletion; key policies, rotation (yearly or on demand), grants and tags. Policies and grants are stored, never enforced |
@@ -168,6 +169,7 @@ provider "aws" {
     logs           = "http://localhost:4566"
     s3             = "http://localhost:4566"
     secretsmanager = "http://localhost:4566"
+    eventbridge    = "http://localhost:4566"
     sns            = "http://localhost:4566"
     sqs            = "http://localhost:4566"
     ssm            = "http://localhost:4566"
@@ -187,4 +189,4 @@ IAM policy enforcement (and IAM's permissions boundaries, OIDC/SAML providers, s
 roles and AWS managed policy documents), KMS's imported key material, custom key stores, multi-Region keys, data key
 pairs and key agreement, SigV4 signature checking, persistence across restarts, S3 object versioning, DynamoDB
 Streams, SQS's legacy query protocol, CloudWatch Logs Insights, Lambda's versions, aliases, layers, function URLs,
-image packages and event source mappings (#24), and the next services on the list (#5): EventBridge, Kinesis, ECR.
+image packages and event source mappings (#24), and the next services on the list (#5): Kinesis, ECR, then EventBridge's Lambda targets and schedules.
