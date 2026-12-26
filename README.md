@@ -91,6 +91,8 @@ A web console at **http://localhost:4566/**, built on [Cloudscape](https://cloud
 - **CloudWatch Logs**: log groups (create, delete, retention), streams, events newest first with older pages and live tail, and filter-pattern search across a group.
 - **SQS**: queues, standard and FIFO (create, delete, purge), with message counts; send messages, poll, and delete what you received.
 - **DynamoDB**: tables (create with a partition and optional sort key, delete); explore items with a scan or a query on the table or any index, sort-key conditions, and paging; create, edit (plain or DynamoDB JSON) and delete items.
+- **Secrets Manager**: secrets (store as key/value or plaintext, delete with a waiting period or at once, restore); the value hidden until retrieved; edit to a new version; versions with their staging labels.
+- **Parameter Store**: parameters (String, StringList, SecureString; create, edit, delete several at once); a SecureString's value hidden until shown; version history.
 
 Open the endpoint in a browser: a browser's unsigned page load of `/` gets the console, while signed requests (every SDK and the CLI) still reach S3. Console pages route with the URL fragment (`/#/s3/buckets`), so none can collide with a bucket path. Other services are API-only for now and get console pages in turn (#13). Release builds and the container image include the console; a source build needs `make ui build` (Node 24), and without it the console serves a page saying so. `make ui-dev` serves it from Vite with hot reload against a localaws on :4566.
 

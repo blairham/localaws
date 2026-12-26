@@ -16,8 +16,12 @@ import { LogGroup } from "./pages/LogGroup";
 import { LogGroups } from "./pages/LogGroups";
 import { LogStream } from "./pages/LogStream";
 import { NotFound } from "./pages/NotFound";
+import { Parameter } from "./pages/Parameter";
+import { Parameters } from "./pages/Parameters";
 import { S3Bucket } from "./pages/S3Bucket";
 import { S3Buckets } from "./pages/S3Buckets";
+import { Secret } from "./pages/Secret";
+import { Secrets } from "./pages/Secrets";
 import { SQSQueue } from "./pages/SQSQueue";
 import { SQSQueues } from "./pages/SQSQueues";
 
@@ -27,7 +31,9 @@ export const consolePages: Record<string, { title: string; path: string }> = {
   dynamodb: { title: "DynamoDB", path: "/dynamodb/tables" },
   logs: { title: "CloudWatch Logs", path: "/logs/groups" },
   s3: { title: "S3", path: "/s3/buckets" },
+  secretsmanager: { title: "Secrets Manager", path: "/secretsmanager/secrets" },
   sqs: { title: "SQS", path: "/sqs/queues" },
+  ssm: { title: "Parameter Store", path: "/ssm/parameters" },
 };
 
 function useDarkMode(): [boolean, (v: boolean) => void] {
@@ -113,6 +119,10 @@ export function App() {
             <Route path="/sqs/queues/:queue" element={<SQSQueue />} />
             <Route path="/dynamodb/tables" element={<DynamoDBTables />} />
             <Route path="/dynamodb/tables/:table" element={<DynamoDBTable />} />
+            <Route path="/secretsmanager/secrets" element={<Secrets />} />
+            <Route path="/secretsmanager/secrets/:secret" element={<Secret />} />
+            <Route path="/ssm/parameters" element={<Parameters />} />
+            <Route path="/ssm/parameters/:parameter" element={<Parameter />} />
             <Route path="*" element={<NotFound />} />
           </Routes>
         }
