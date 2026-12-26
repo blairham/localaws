@@ -1,6 +1,9 @@
 import { CloudWatchLogsClient } from "@aws-sdk/client-cloudwatch-logs";
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
+import { IAMClient } from "@aws-sdk/client-iam";
+import { KMSClient } from "@aws-sdk/client-kms";
 import { S3Client } from "@aws-sdk/client-s3";
+import { SNSClient } from "@aws-sdk/client-sns";
 import { SQSClient } from "@aws-sdk/client-sqs";
 import { SecretsManagerClient } from "@aws-sdk/client-secrets-manager";
 import { SSMClient } from "@aws-sdk/client-ssm";
@@ -109,4 +112,28 @@ export async function setServices(change: { enable?: string[]; disable?: string[
   const out = await r.json();
   if (!r.ok) throw new Error(out.error ?? `changing services failed: ${r.status}`);
   return out.services;
+}
+
+// IAM is global: its client always signs for us-east-1, whatever region the
+// console shows.
+export const iam = () => client("iam", "us-east-1", () => new IAMClient({ region: "us-east-1", endpoint, credentials }));
+
+export const kms = (region: string) => client("kms", region, () => new KMSClient({ region, endpoint, credentials }));
+
+export const sns = (region: string) => client("sns", region, () => new SNSClient({ region, endpoint, credentials }));
+
+/** policyText pretty-prints a policy document, which IAM returns URL-encoded. */
+export function policyText(doc: string | undefined): string {
+  if (!doc) return "";
+  let s = doc;
+  try {
+    s = decodeURIComponent(doc);
+  } catch {
+    // already plain
+  }
+  try {
+    return JSON.stringify(JSON.parse(s), null, 2);
+  } catch {
+    return s;
+  }
 }

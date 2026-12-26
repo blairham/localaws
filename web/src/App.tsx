@@ -11,7 +11,11 @@ import { accountId, regions, reset } from "./aws";
 import { href, useConsole, useFollow } from "./context";
 import { DynamoDBTable } from "./pages/DynamoDBTable";
 import { DynamoDBTables } from "./pages/DynamoDBTables";
+import { IAMPolicies, IAMPolicy } from "./pages/IAMPolicies";
+import { IAMRole, IAMRoles } from "./pages/IAMRoles";
+import { IAMUser, IAMUsers } from "./pages/IAMUsers";
 import { Home } from "./pages/Home";
+import { KMSKey, KMSKeys } from "./pages/KMSKeys";
 import { LogGroup } from "./pages/LogGroup";
 import { LogGroups } from "./pages/LogGroups";
 import { LogStream } from "./pages/LogStream";
@@ -20,6 +24,7 @@ import { Parameter } from "./pages/Parameter";
 import { Parameters } from "./pages/Parameters";
 import { S3Bucket } from "./pages/S3Bucket";
 import { S3Buckets } from "./pages/S3Buckets";
+import { SNSTopic, SNSTopics } from "./pages/SNSTopics";
 import { Secret } from "./pages/Secret";
 import { Secrets } from "./pages/Secrets";
 import { SQSQueue } from "./pages/SQSQueue";
@@ -29,9 +34,12 @@ import { SQSQueues } from "./pages/SQSQueues";
 // appear on the home page with their status but no link yet.
 export const consolePages: Record<string, { title: string; path: string }> = {
   dynamodb: { title: "DynamoDB", path: "/dynamodb/tables" },
+  iam: { title: "IAM", path: "/iam/users" },
+  kms: { title: "Key Management Service", path: "/kms/keys" },
   logs: { title: "CloudWatch Logs", path: "/logs/groups" },
   s3: { title: "S3", path: "/s3/buckets" },
   secretsmanager: { title: "Secrets Manager", path: "/secretsmanager/secrets" },
+  sns: { title: "Simple Notification Service", path: "/sns/topics" },
   sqs: { title: "SQS", path: "/sqs/queues" },
   ssm: { title: "Parameter Store", path: "/ssm/parameters" },
 };
@@ -123,6 +131,16 @@ export function App() {
             <Route path="/secretsmanager/secrets/:secret" element={<Secret />} />
             <Route path="/ssm/parameters" element={<Parameters />} />
             <Route path="/ssm/parameters/:parameter" element={<Parameter />} />
+            <Route path="/iam/users" element={<IAMUsers />} />
+            <Route path="/iam/users/:user" element={<IAMUser />} />
+            <Route path="/iam/roles" element={<IAMRoles />} />
+            <Route path="/iam/roles/:role" element={<IAMRole />} />
+            <Route path="/iam/policies" element={<IAMPolicies />} />
+            <Route path="/iam/policies/:policy" element={<IAMPolicy />} />
+            <Route path="/kms/keys" element={<KMSKeys />} />
+            <Route path="/kms/keys/:key" element={<KMSKey />} />
+            <Route path="/sns/topics" element={<SNSTopics />} />
+            <Route path="/sns/topics/:topic" element={<SNSTopic />} />
             <Route path="*" element={<NotFound />} />
           </Routes>
         }
