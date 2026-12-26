@@ -305,6 +305,34 @@ kind: Namespace
 metadata:
   name: {{.Namespace}}
 ---
+# The gateway runs Lambda functions as pods in its own namespace.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{.Name}}
+  namespace: {{.Namespace}}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{.Name}}-lambda
+  namespace: {{.Namespace}}
+rules:
+- apiGroups: [""]
+  resources: [pods]
+  verbs: [create, get, list, delete, deletecollection]
+- apiGroups: [""]
+  resources: [pods/log]
+  verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{.Name}}-lambda
+  namespace: {{.Namespace}}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{.Name}}-lambda}
+subjects: [{kind: ServiceAccount, name: {{.Name}}, namespace: {{.Namespace}}}]
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -320,6 +348,7 @@ spec:
       labels: {app.kubernetes.io/name: {{.Name}}}
       annotations: {localaws/image-id: {{printf "%q" .ImageID}}}
     spec:
+      serviceAccountName: {{.Name}}
       securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
       containers:
       - name: {{.Name}}
@@ -327,6 +356,13 @@ spec:
         imagePullPolicy: IfNotPresent
         args: [{{range $i, $a := .Args}}{{if $i}}, {{end}}{{printf "%q" $a}}{{end}}]
         ports: [{name: http, containerPort: {{.PodPort}}}]
+        env:
+        - {name: LOCALAWS_LAMBDA_EXECUTOR, value: kube}
+        - {name: LOCALAWS_IMAGE, value: {{printf "%q" .Image}}}
+        - {name: LOCALAWS_LAMBDA_ENDPOINT, value: "http://{{.Name}}.{{.Namespace}}.svc.cluster.local:{{.PodPort}}"}
+        - {name: POD_IP, valueFrom: {fieldRef: {fieldPath: status.podIP}}}
+        - {name: POD_NAME, valueFrom: {fieldRef: {fieldPath: metadata.name}}}
+        - {name: POD_UID, valueFrom: {fieldRef: {fieldPath: metadata.uid}}}
         readinessProbe:
           httpGet: {path: /_localaws/health, port: http}
           periodSeconds: 2
@@ -343,7 +379,8 @@ spec:
   ports: [{name: http, port: {{.PodPort}}, targetPort: http, nodePort: {{.NodePort}}}]
 `))
 
-// Manifest is the gateway's Namespace, Deployment and Service. imageID, when
+// Manifest is the gateway's Namespace, ServiceAccount and Lambda Role,
+// Deployment and Service. imageID, when
 // set, is stamped on the pod template so a reloaded image rolls the pod.
 func Manifest(o Options, imageID string) (string, error) {
 	o.defaults()

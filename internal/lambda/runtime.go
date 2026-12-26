@@ -41,6 +41,10 @@ func (s *Service) invoke(w http.ResponseWriter, r *http.Request, name string) {
 		writeError(w, err)
 		return
 	}
+	if err = runnable(f); err != nil {
+		writeError(w, err)
+		return
+	}
 	kind := r.Header.Get("X-Amz-Invocation-Type")
 	if kind == "" {
 		kind = "RequestResponse"
@@ -293,20 +297,27 @@ func (e *env) start(exec Executor, endpoint string) error {
 	}
 	e.started = time.Now()
 	e.srv = &http.Server{Handler: http.HandlerFunc(e.serveRuntime), ReadHeaderTimeout: 10 * time.Second}
+	// Serve at once: a pod's init container fetches the package from this
+	// server while Start is still waiting for the pod.
+	go func() { _ = e.srv.Serve(ln) }() //nolint:errcheck // Serve ends when the environment stops
 	f := e.fn
-	e.proc, err = exec.Start(Spec{
+	proc, err := exec.Start(Spec{
 		Function: f.Name, Region: f.Region, Runtime: f.Runtime, Handler: f.Handler, Memory: f.Memory,
 		Code: f.Code, Env: f.Env, API: ln.Addr().String(), Endpoint: endpoint,
 		LogStream: time.Now().UTC().Format("2006/01/02") + "/[$LATEST]" + strings.ReplaceAll(awsproto.NewID(), "-", ""),
 	}, e)
 	if err != nil {
-		_ = ln.Close() //nolint:errcheck // nothing to report
+		_ = e.srv.Close() //nolint:errcheck // nothing to report
 		return err
 	}
-	// The listener queues the runtime's first request until Serve runs,
-	// which is after e.proc is set, so the handlers can always reach it.
-	go func() { _ = e.srv.Serve(ln) }() //nolint:errcheck // Serve ends when the environment stops
-	go func() { e.exit(e.proc.Wait()) }()
+	e.mu.Lock()
+	e.proc = proc
+	killed := e.killed
+	e.mu.Unlock()
+	if killed { // the runtime reported an init error before Start returned
+		proc.Kill()
+	}
+	go func() { e.exit(proc.Wait()) }()
 	return nil
 }
 
@@ -332,8 +343,8 @@ func (e *env) kill() {
 	e.mu.Lock()
 	e.killed = true
 	e.mu.Unlock()
-	if e.proc != nil {
-		e.proc.Kill()
+	if proc := e.process(); proc != nil {
+		proc.Kill()
 	}
 }
 
@@ -410,6 +421,11 @@ func (e *env) crashed(inv *invocation) result {
 // invocation's logs.
 func (e *env) finish(inv *invocation, start time.Time, res result) result {
 	d := time.Since(start)
+	// An executor whose logs lag the runtime (a pod's log stream) lets them
+	// catch up, so this invocation's output is not taken by the next.
+	if s, ok := e.process().(interface{ settleLogs() }); ok {
+		s.settleLogs()
+	}
 	ms := float64(d.Microseconds()) / 1000
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -436,6 +452,12 @@ func (e *env) finish(inv *invocation, start time.Time, res result) result {
 func (e *env) serveRuntime(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimPrefix(r.URL.Path, runtimePrefix)
 	switch {
+	case r.URL.Path == codePath && r.Method == http.MethodGet:
+		// A function pod's init container fetches the package here.
+		w.Header().Set("Content-Type", "application/zip")
+		if _, err := w.Write(e.fn.Code); err != nil {
+			slog.Default().Debug("lambda: serving a package", "error", err)
+		}
 	case path == "/invocation/next" && r.Method == http.MethodGet:
 		e.serveNext(w, r)
 	case path == "/init/error" && r.Method == http.MethodPost:
@@ -558,4 +580,11 @@ var _ io.Writer = (*env)(nil)
 func listenLoopback() (net.Listener, error) {
 	var lc net.ListenConfig
 	return lc.Listen(context0(), "tcp", "127.0.0.1:0")
+}
+
+// process is the environment's runtime, once Start has returned it.
+func (e *env) process() Process {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.proc
 }

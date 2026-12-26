@@ -54,6 +54,7 @@ environment:
   LOCALAWS_SERVICES   comma-separated services to run (default: a .localaws.yaml's, else all)
   LOCALAWS_IMAGE      the image the kind runtime runs (default localaws:<version>, else ghcr.io)
   LOCALAWS_CLUSTER    the kind cluster's name (default localaws)
+  LOCALAWS_LAMBDA_EXECUTOR  how Lambda runs functions: process (default) or kube (the kind runtime sets it)
 
 run "localaws <command> -h" for a command's flags
 `
@@ -86,6 +87,8 @@ func main() {
 		for _, s := range gateway.Services {
 			fmt.Println(s)
 		}
+	case "lambda-fetch-code":
+		err = runFetchCode(args)
 	case "version", "-v", "--version":
 		fmt.Println("localaws", Version)
 	case "-h", "--help", "help":
@@ -128,6 +131,7 @@ func stateDir() (string, error) {
 // serveConfig is the server's flags, shared by serve and start.
 type serveConfig struct {
 	listen, services, logFormat string
+	lambdaExecutor              string
 	quiet                       bool
 }
 
@@ -137,6 +141,8 @@ func (c *serveConfig) register(fs *flag.FlagSet) {
 		"comma-separated services to run (default: .localaws.yaml's services, else all)")
 	fs.StringVar(&c.logFormat, "log-format", "text", "request log format: text or json")
 	fs.BoolVar(&c.quiet, "quiet", false, "log only errors")
+	fs.StringVar(&c.lambdaExecutor, "lambda-executor", envOr("LOCALAWS_LAMBDA_EXECUTOR", "process"),
+		"how Lambda runs functions: process (on this machine) or kube (as pods; inside a cluster)")
 }
 
 // enabled is the services asked for, checked against the ones localaws has;
@@ -161,6 +167,7 @@ func (c *serveConfig) args() []string {
 	return []string{
 		"serve", "-listen", c.listen, "-services", c.services,
 		"-log-format", c.logFormat, "-quiet=" + strconv.FormatBool(c.quiet),
+		"-lambda-executor", c.lambdaExecutor,
 	}
 }
 
@@ -196,7 +203,11 @@ func serve(c serveConfig) error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	gw := gateway.New(enabled, Version, log)
+	opts, err := c.gatewayOptions()
+	if err != nil {
+		return err
+	}
+	gw := gateway.New(enabled, Version, log, opts...)
 	// Stops what services started, such as Lambda's function runtimes.
 	defer func() { _ = gw.Close() }() //nolint:errcheck // shutting down regardless
 	var lc net.ListenConfig
