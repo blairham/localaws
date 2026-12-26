@@ -117,7 +117,11 @@ func newMaterial(k *key) error {
 		}
 		k.material = append(k.material, m)
 	case strings.HasPrefix(k.spec, "RSA_"):
-		priv, err := rsa.GenerateKey(rand.Reader, rsaBits(k.spec))
+		bits := rsaBits(k.spec)
+		if bits < 2048 {
+			return unsupportedSpec(k.spec)
+		}
+		priv, err := rsa.GenerateKey(rand.Reader, bits)
 		if err != nil {
 			return err
 		}
