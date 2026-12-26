@@ -1,0 +1,109 @@
+import Box from "@cloudscape-design/components/box";
+import ColumnLayout from "@cloudscape-design/components/column-layout";
+import Container from "@cloudscape-design/components/container";
+import ContentLayout from "@cloudscape-design/components/content-layout";
+import CopyToClipboard from "@cloudscape-design/components/copy-to-clipboard";
+import Header from "@cloudscape-design/components/header";
+import Link from "@cloudscape-design/components/link";
+import SpaceBetween from "@cloudscape-design/components/space-between";
+import StatusIndicator from "@cloudscape-design/components/status-indicator";
+import Table from "@cloudscape-design/components/table";
+
+import { consolePages } from "../App";
+import { endpoint, health } from "../aws";
+import { href, useBreadcrumbs, useConsole, useFollow, useLoad } from "../context";
+
+// Display names for every service localaws emulates; the gateway's health
+// endpoint says which are running.
+const serviceNames: Record<string, string> = {
+  dynamodb: "DynamoDB",
+  iam: "IAM",
+  kms: "Key Management Service (KMS)",
+  logs: "CloudWatch Logs",
+  s3: "S3",
+  secretsmanager: "Secrets Manager",
+  sns: "Simple Notification Service (SNS)",
+  sqs: "Simple Queue Service (SQS)",
+  ssm: "Systems Manager Parameter Store",
+  sts: "Security Token Service (STS)",
+};
+
+export function Home() {
+  useBreadcrumbs([]);
+  const { region } = useConsole();
+  const follow = useFollow();
+  const { data, loading } = useLoad(health, []);
+  const services = Object.entries(data?.services ?? {}).map(([id, status]) => ({ id, status }));
+  const env = `export AWS_ENDPOINT_URL=${endpoint}\nexport AWS_REGION=${region}\nexport AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test`;
+
+  return (
+    <ContentLayout header={<Header variant="h1" description="AWS services, emulated locally on one port.">localaws console</Header>}>
+      <SpaceBetween size="l">
+        <Container header={<Header variant="h2">Connect</Header>}>
+          <ColumnLayout columns={3} variant="text-grid">
+            <div>
+              <Box variant="awsui-key-label">Endpoint</Box>
+              <CopyToClipboard variant="inline" textToCopy={endpoint} copySuccessText="Copied" copyErrorText="Could not copy" />
+            </div>
+            <div>
+              <Box variant="awsui-key-label">Version</Box>
+              <div>{data?.version ?? "-"}</div>
+            </div>
+            <div>
+              <Box variant="awsui-key-label">Uptime</Box>
+              <div>{data?.uptime ?? "-"}</div>
+            </div>
+          </ColumnLayout>
+          <Box margin={{ top: "m" }}>
+            <Box variant="awsui-key-label">Shell</Box>
+            <SpaceBetween size="xs" direction="horizontal" alignItems="center">
+              <Box variant="code">
+                <pre style={{ margin: 0 }}>{env}</pre>
+              </Box>
+              <CopyToClipboard variant="icon" textToCopy={env} copySuccessText="Copied" copyErrorText="Could not copy" />
+            </SpaceBetween>
+          </Box>
+        </Container>
+        <Table
+          header={<Header variant="h2" counter={`(${services.length})`}>Services</Header>}
+          loading={loading}
+          loadingText="Loading services"
+          items={services}
+          sortingDisabled
+          columnDefinitions={[
+            {
+              id: "name",
+              header: "Service",
+              cell: (s) => {
+                const page = consolePages[s.id];
+                const name = serviceNames[s.id] ?? s.id;
+                return page && s.status === "running" ? (
+                  <Link href={href(page.path)} onFollow={follow}>
+                    {name}
+                  </Link>
+                ) : (
+                  name
+                );
+              },
+            },
+            {
+              id: "status",
+              header: "Status",
+              cell: (s) =>
+                s.status === "running" ? (
+                  <StatusIndicator type="success">Running</StatusIndicator>
+                ) : (
+                  <StatusIndicator type="stopped">Disabled</StatusIndicator>
+                ),
+            },
+            {
+              id: "console",
+              header: "Console",
+              cell: (s) => (consolePages[s.id] ? "Available" : "API only"),
+            },
+          ]}
+        />
+      </SpaceBetween>
+    </ContentLayout>
+  );
+}

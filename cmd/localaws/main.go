@@ -258,6 +258,7 @@ func startDetached(c serveConfig) error {
 	for range 50 {
 		if _, err := fetchHealthAt(base); err == nil {
 			fmt.Printf("localaws is running at %s (pid %d, log %s)\n", base, pid, logPath)
+			fmt.Printf("console: %s/_localaws/ui/\n", base)
 			return nil
 		}
 		time.Sleep(100 * time.Millisecond)
@@ -322,7 +323,13 @@ func runStatus(args []string) error {
 	if *asJSON {
 		return json.NewEncoder(os.Stdout).Encode(map[string]any{"running": true, "endpoint": endpoint(), "health": h})
 	}
-	fmt.Printf("localaws %s is running at %s (up %s)\n\n", h.Version, endpoint(), h.Uptime)
+	fmt.Printf(
+		"localaws %s is running at %s (up %s)\nconsole: %s/_localaws/ui/\n\n",
+		h.Version,
+		endpoint(),
+		h.Uptime,
+		endpoint(),
+	)
 	for _, s := range gateway.Services {
 		fmt.Printf("  %-16s %s\n", s, h.Services[s])
 	}

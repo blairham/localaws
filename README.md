@@ -68,6 +68,16 @@ discards everything.
 
 In plain docker: `make image && docker run -p 4566:4566 localaws:dev`.
 
+## Console
+
+A web console at **http://localhost:4566/_localaws/ui/**, built on [Cloudscape](https://cloudscape.design) (the open-source design system AWS uses for its own console), so it looks and behaves the way AWS users expect. It is localaws's own console, not AWS's: it calls the same AWS APIs on the same port as any SDK, so everything it does is something a test could do.
+
+- Services home: what is running, the endpoint and the shell exports to point tools at it; a region selector; dark mode; reset.
+- **S3**: buckets (create, delete), objects by folder (upload, download, delete).
+- **CloudWatch Logs**: log groups (create, delete, retention), streams, events newest first with older pages and live tail, and filter-pattern search across a group.
+
+Other services are API-only for now and get console pages in turn (#13). Release builds and the container image include the console; a source build needs `make ui build` (Node 24), and without it the console serves a page saying so. `make ui-dev` serves it from Vite with hot reload against a localaws on :4566.
+
 ## Pointing tools at it
 
 **AWS SDKs and the AWS CLI** read `AWS_ENDPOINT_URL` (`eval "$(localaws env)"`). For S3, use path-style addressing

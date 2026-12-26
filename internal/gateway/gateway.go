@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/blairham/localaws/internal/awsproto"
+	"github.com/blairham/localaws/internal/console"
 	"github.com/blairham/localaws/internal/dynamodb"
 	"github.com/blairham/localaws/internal/iam"
 	"github.com/blairham/localaws/internal/kms"
@@ -53,13 +54,17 @@ type Gateway struct {
 	started time.Time
 	log     *slog.Logger
 
+	console http.Handler
+
 	mu       sync.RWMutex
 	handlers map[string]http.Handler
 }
 
 // New returns a gateway serving the named services (all of them if none are named).
 func New(enabled []string, version string, log *slog.Logger) *Gateway {
-	g := &Gateway{enabled: map[string]bool{}, version: version, started: time.Now(), log: log}
+	g := &Gateway{
+		enabled: map[string]bool{}, version: version, started: time.Now(), log: log, console: console.Handler(),
+	}
 	if len(enabled) == 0 {
 		enabled = Services
 	}
@@ -188,6 +193,10 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.Set("Access-Control-Allow-Headers", "*")
 		h.Set("Access-Control-Max-Age", "86400")
 		w.WriteHeader(http.StatusOK)
+		return
+	}
+	if r.URL.Path == console.Path || strings.HasPrefix(r.URL.Path, console.Path+"/") {
+		g.console.ServeHTTP(w, r)
 		return
 	}
 	if strings.HasPrefix(r.URL.Path, "/_localaws/") || strings.HasPrefix(r.URL.Path, "/_localstack/") {
