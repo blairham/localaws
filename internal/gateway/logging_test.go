@@ -59,3 +59,21 @@ func TestLogService(t *testing.T) {
 		}
 	}
 }
+
+func TestUnknownServiceReplyAndLog(t *testing.T) {
+	var buf bytes.Buffer
+	g := New([]string{svcS3}, "test", slog.New(rawHandler{&buf}))
+	req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader("{}"))
+	req.Header.Set("Authorization",
+		"AWS4-HMAC-SHA256 Credential=test/20261226/us-east-1/sqs/aws4_request, SignedHeaders=host, Signature=x")
+	rec := httptest.NewRecorder()
+	g.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusNotImplemented || rec.Header().Get("Content-Type") != "application/json" ||
+		!strings.Contains(rec.Body.String(), "does not emulate the sqs service") {
+		t.Errorf("a request for a disabled service: %d %q %s", rec.Code, rec.Header().Get("Content-Type"), rec.Body)
+	}
+	if !strings.Contains(buf.String(), "status=501") || !strings.Contains(buf.String(), "service=sqs") {
+		t.Errorf("request log = %q, want status=501 for sqs", buf.String())
+	}
+}
