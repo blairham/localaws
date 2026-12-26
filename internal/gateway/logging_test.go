@@ -6,6 +6,7 @@ package gateway
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -75,5 +76,17 @@ func TestUnknownServiceReplyAndLog(t *testing.T) {
 	}
 	if !strings.Contains(buf.String(), "status=501") || !strings.Contains(buf.String(), "service=sqs") {
 		t.Errorf("request log = %q, want status=501 for sqs", buf.String())
+	}
+}
+
+func TestUnknownServiceNameIsEscapedInTheReply(t *testing.T) {
+	rec := httptest.NewRecorder()
+	New([]string{svcS3}, "test", slog.New(rawHandler{&bytes.Buffer{}})).unknownService(rec, "evil\nservice=s3")
+	var body struct{ Message string }
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(body.Message, "\n") || !strings.Contains(body.Message, `evil\nservice=s3`) {
+		t.Errorf("message = %q, want the line break escaped", body.Message)
 	}
 }
