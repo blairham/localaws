@@ -7,6 +7,7 @@
 package ssm
 
 import (
+	"crypto/cipher"
 	"net/http"
 	"sort"
 	"strconv"
@@ -17,11 +18,24 @@ import (
 	"github.com/blairham/localaws/internal/awsproto"
 )
 
+const (
+	typeSecureString = "SecureString"
+	fieldName        = "Name"
+	fieldDataType    = "DataType"
+	fieldModified    = "LastModifiedDate"
+	fieldParameters  = "Parameters"
+	fieldTier        = "Tier"
+	fieldType        = "Type"
+	fieldValue       = "Value"
+	fieldVersion     = "Version"
+)
+
 // Service is the Parameter Store emulator.
 type Service struct {
 	awsproto.JSONService
 	mu     sync.Mutex
 	params map[string]*parameter // by region + "|" + name
+	seal   cipher.AEAD           // seals SecureString values; see sealed
 }
 
 type parameter struct {
@@ -32,8 +46,11 @@ type parameter struct {
 
 type paramVersion struct {
 	Type, Value, Description, KeyID, AllowedPattern, Tier, DataType string
-	Version                                                         int64
-	Modified                                                        time.Time
+	// Sealed is a SecureString's value as AWS returns it to a caller that
+	// does not ask for plaintext: base64 ciphertext, fixed per version.
+	Sealed   string
+	Version  int64
+	Modified time.Time
 }
 
 // Tag is a resource tag.
@@ -44,7 +61,7 @@ type Tag struct {
 
 // New returns a Parameter Store emulator.
 func New() *Service {
-	s := &Service{params: map[string]*parameter{}}
+	s := &Service{params: map[string]*parameter{}, seal: newSeal()}
 	s.JSONService = awsproto.JSONService{
 		Ops: map[string]awsproto.JSONOp{
 			"PutParameter":           s.putParameter,
@@ -123,10 +140,10 @@ func (s *Service) resolve(r *http.Request, ref string) (*parameter, *paramVersio
 	)
 }
 
-func view(p *parameter, v *paramVersion, selector string) map[string]any {
+func view(p *parameter, v *paramVersion, selector string, plain bool) map[string]any {
 	out := map[string]any{
-		"Name": p.name, "Type": v.Type, "Value": v.Value, "Version": v.Version,
-		"LastModifiedDate": epoch(v.Modified), "ARN": p.arn(), "DataType": v.DataType,
+		fieldName: p.name, fieldType: v.Type, fieldValue: v.shown(plain), fieldVersion: v.Version,
+		fieldModified: epoch(v.Modified), "ARN": p.arn(), fieldDataType: v.DataType,
 	}
 	if selector != "" {
 		out["Selector"] = selector
@@ -185,7 +202,7 @@ func (s *Service) putParameter(r *http.Request, body []byte) (any, error) {
 			in.Description = last.Description
 		}
 	}
-	if in.Type == "SecureString" && in.KeyId == "" {
+	if in.Type == typeSecureString && in.KeyId == "" {
 		in.KeyId = "alias/aws/ssm"
 	}
 	v := &paramVersion{
@@ -199,8 +216,11 @@ func (s *Service) putParameter(r *http.Request, body []byte) (any, error) {
 		Version:        prev + 1,
 		Modified:       time.Now(),
 	}
+	if v.Type == typeSecureString {
+		v.Sealed = s.sealed(v.Value)
+	}
 	p.history = append(p.history, v)
-	return map[string]any{"Version": v.Version, "Tier": v.Tier}, nil
+	return map[string]any{fieldVersion: v.Version, fieldTier: v.Tier}, nil
 }
 
 func (s *Service) getParameter(r *http.Request, body []byte) (any, error) {
@@ -221,7 +241,7 @@ func (s *Service) getParameter(r *http.Request, body []byte) (any, error) {
 	if strings.Contains(in.Name, ":") && !strings.HasPrefix(in.Name, "arn:") {
 		sel = in.Name[strings.LastIndexByte(in.Name, ':'):]
 	}
-	return map[string]any{"Parameter": view(p, v, sel)}, nil
+	return map[string]any{"Parameter": view(p, v, sel, in.WithDecryption)}, nil
 }
 
 func (s *Service) getParameters(r *http.Request, body []byte) (any, error) {
@@ -241,9 +261,9 @@ func (s *Service) getParameters(r *http.Request, body []byte) (any, error) {
 			invalid = append(invalid, name)
 			continue
 		}
-		found = append(found, view(p, v, ""))
+		found = append(found, view(p, v, "", in.WithDecryption))
 	}
-	return map[string]any{"Parameters": found, "InvalidParameters": invalid}, nil
+	return map[string]any{fieldParameters: found, "InvalidParameters": invalid}, nil
 }
 
 func (s *Service) getParametersByPath(r *http.Request, body []byte) (any, error) {
@@ -285,9 +305,9 @@ func (s *Service) getParametersByPath(r *http.Request, body []byte) (any, error)
 	out := []any{}
 	for _, n := range page {
 		p := s.params[region+"|"+n]
-		out = append(out, view(p, p.latest(), ""))
+		out = append(out, view(p, p.latest(), "", in.WithDecryption))
 	}
-	res := map[string]any{"Parameters": out}
+	res := map[string]any{fieldParameters: out}
 	if next != "" {
 		res["NextToken"] = next
 	}
@@ -306,15 +326,15 @@ func matchFilters(p *parameter, filters []filter) bool {
 		for _, want := range f.Values {
 			var got string
 			switch f.Key {
-			case "Name":
+			case fieldName:
 				got = p.name
-			case "Type":
+			case fieldType:
 				got = v.Type
 			case "KeyId":
 				got = v.KeyID
-			case "Tier":
+			case fieldTier:
 				got = v.Tier
-			case "DataType":
+			case fieldDataType:
 				got = v.DataType
 			case "Path":
 				got = p.name
@@ -364,7 +384,10 @@ func paginate(names []string, token string, maxResults, def int) ([]string, stri
 }
 
 func (s *Service) getParameterHistory(r *http.Request, body []byte) (any, error) {
-	var in struct{ Name string }
+	var in struct {
+		Name           string
+		WithDecryption bool
+	}
 	if err := awsproto.Decode(body, &in); err != nil {
 		return nil, err
 	}
@@ -377,12 +400,20 @@ func (s *Service) getParameterHistory(r *http.Request, body []byte) (any, error)
 	out := []any{}
 	for _, v := range p.history {
 		out = append(out, map[string]any{
-			"Name": p.name, "Type": v.Type, "Value": v.Value, "Version": v.Version, "Description": v.Description,
-			"LastModifiedDate": epoch(v.Modified), "LastModifiedUser": "arn:aws:iam::" + awsproto.AccountID + ":root",
-			"Tier": v.Tier, "DataType": v.DataType, "Labels": []string{}, "Policies": []any{},
+			fieldName:          p.name,
+			fieldType:          v.Type,
+			fieldValue:         v.shown(in.WithDecryption),
+			fieldVersion:       v.Version,
+			"Description":      v.Description,
+			fieldModified:      epoch(v.Modified),
+			"LastModifiedUser": "arn:aws:iam::" + awsproto.AccountID + ":root",
+			fieldTier:          v.Tier,
+			fieldDataType:      v.DataType,
+			"Labels":           []string{},
+			"Policies":         []any{},
 		})
 	}
-	return map[string]any{"Parameters": out}, nil
+	return map[string]any{fieldParameters: out}, nil
 }
 
 func (s *Service) deleteParameter(r *http.Request, body []byte) (any, error) {
@@ -452,14 +483,14 @@ func (s *Service) describeParameters(r *http.Request, body []byte) (any, error) 
 		p := s.params[region+"|"+n]
 		v := p.latest()
 		m := map[string]any{
-			"Name":             p.name,
+			fieldName:          p.name,
 			"ARN":              p.arn(),
-			"Type":             v.Type,
-			"Version":          v.Version,
-			"LastModifiedDate": epoch(v.Modified),
+			fieldType:          v.Type,
+			fieldVersion:       v.Version,
+			fieldModified:      epoch(v.Modified),
 			"LastModifiedUser": "arn:aws:iam::" + awsproto.AccountID + ":root",
-			"Tier":             v.Tier,
-			"DataType":         v.DataType,
+			fieldTier:          v.Tier,
+			fieldDataType:      v.DataType,
 			"Policies":         []any{},
 		}
 		if v.Description != "" {
@@ -473,7 +504,7 @@ func (s *Service) describeParameters(r *http.Request, body []byte) (any, error) 
 		}
 		out = append(out, m)
 	}
-	res := map[string]any{"Parameters": out}
+	res := map[string]any{fieldParameters: out}
 	if next != "" {
 		res["NextToken"] = next
 	}
