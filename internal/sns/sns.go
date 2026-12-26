@@ -800,3 +800,11 @@ func toString(v any) string {
 	s, _ := v.(string)
 	return s
 }
+
+// Publish sends a message to a topic's subscriptions, as Publish does, for
+// services that deliver to SNS in-process (EventBridge targets). groupID and
+// dedupID are the FIFO message group and deduplication ID.
+func (s *Service) Publish(topicARN, message, groupID, dedupID string) error {
+	_, _, err := s.deliver(publishInput{topicARN: topicARN, message: message, groupID: groupID, dedupID: dedupID})
+	return err
+}

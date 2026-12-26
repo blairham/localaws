@@ -9,6 +9,7 @@ package gateway
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -22,6 +23,7 @@ import (
 	"github.com/blairham/localaws/internal/awsproto"
 	"github.com/blairham/localaws/internal/console"
 	"github.com/blairham/localaws/internal/dynamodb"
+	"github.com/blairham/localaws/internal/events"
 	"github.com/blairham/localaws/internal/iam"
 	"github.com/blairham/localaws/internal/kms"
 	"github.com/blairham/localaws/internal/lambda"
@@ -37,6 +39,7 @@ import (
 // The services' names: their SigV4 signing names, and what -services takes.
 const (
 	svcDynamoDB       = "dynamodb"
+	svcEvents         = "events"
 	svcIAM            = "iam"
 	svcKMS            = "kms"
 	svcLambda         = "lambda"
@@ -52,6 +55,7 @@ const (
 // Services lists every service localaws emulates, in display order.
 var Services = []string{
 	svcDynamoDB,
+	svcEvents,
 	svcIAM,
 	svcKMS,
 	svcLambda,
@@ -115,6 +119,8 @@ func (g *Gateway) build(name string) http.Handler {
 	switch name {
 	case svcDynamoDB:
 		return dynamodb.New()
+	case svcEvents:
+		return events.New(g.deliverEvent)
 	case svcIAM:
 		return iam.New()
 	case svcKMS:
@@ -209,6 +215,7 @@ var targetPrefixes = map[string]string{
 	"AmazonSSM":         svcSSM,
 	"TrentService":      svcKMS,
 	"Logs_20140328":     svcLogs,
+	"AWSEvents":         svcEvents,
 }
 
 var queryActions = map[string]string{
@@ -500,4 +507,35 @@ func (g *Gateway) unknownService(w http.ResponseWriter, svc string) {
 	if err := json.NewEncoder(w).Encode(msg); err != nil {
 		g.log.Debug("writing response", "error", err)
 	}
+}
+
+// deliverEvent hands an EventBridge event to its target, found by the
+// service in the target's ARN: SQS through the shared queue service, SNS
+// through the running SNS. A FIFO target gets the event ID as its
+// deduplication ID; a standard one gets none, which SQS would refuse.
+func (g *Gateway) deliverEvent(arn, body, groupID, dedupID string) error {
+	parts := strings.SplitN(arn, ":", 6)
+	if len(parts) < 6 {
+		return fmt.Errorf("target %s is not an ARN", arn)
+	}
+	if !strings.HasSuffix(arn, ".fifo") {
+		dedupID = ""
+	}
+	g.mu.RLock()
+	queue := g.queue
+	topics, isSNS := g.handlers[svcSNS].(*sns.Service)
+	g.mu.RUnlock()
+	switch parts[2] {
+	case svcSQS:
+		if queue == nil {
+			return errors.New("SQS is not running")
+		}
+		return queue.Deliver(arn, body, nil, groupID, dedupID)
+	case svcSNS:
+		if !isSNS {
+			return errors.New("SNS is not running")
+		}
+		return topics.Publish(arn, body, groupID, dedupID)
+	}
+	return fmt.Errorf("localaws EventBridge does not deliver to %s targets yet", parts[2])
 }

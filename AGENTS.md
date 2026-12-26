@@ -36,6 +36,8 @@ internal/awsproto/    shared wire formats: JSON and query/XML protocols and erro
 internal/s3/          REST-XML
 internal/sqs/         JSON protocol (what current SDKs speak; the old query protocol is not served)
 internal/sns/         query protocol; delivers to sqs in-process and to http(s) endpoints
+internal/events/      JSON (AWSEvents); EventBridge: buses, rules, targets; delivers to sqs and sns in-process through the gateway's deliverEvent
+internal/eventpattern/ EventBridge's event pattern language: Parse validates (InvalidEventPatternException), Match tests an event
 internal/dynamodb/    JSON; value.go (attribute values), expr.go (expression parser and evaluator)
 internal/iam/         query protocol; global (no region in ARNs); principals.go, policies.go; nothing is enforced
 internal/kms/         JSON (TrentService); real crypto in crypto.go (the "lkms" ciphertext format names its key); grants.go
