@@ -1,0 +1,24 @@
+name: Feature request
+description: A service or an operation localaws should answer
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        localaws grows by hand-writing services and operations, each proven
+        with the real AWS SDK. The most useful requests name the exact calls
+        your code or tool makes.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to run against localaws?
+      description: The code, tool or test, not the feature you have in mind.
+    validations:
+      required: true
+  - type: textarea
+    id: calls
+    attributes:
+      label: Which API calls does it make?
+      description: Service and operation names, e.g. `kms:Encrypt`, `logs:PutLogEvents`.
+    validations:
+      required: true

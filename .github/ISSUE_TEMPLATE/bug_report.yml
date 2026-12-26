@@ -1,0 +1,57 @@
+name: Bug report
+description: An AWS API call localaws answered differently from AWS
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. If localaws can be made to reach a real AWS
+        endpoint, run code or read files outside its own state, that is a
+        security issue: report it privately through Security → Report a
+        vulnerability, not here.
+
+        Never paste real AWS credentials. localaws never checks them, so
+        any value works in a reproduction.
+  - type: input
+    id: version
+    attributes:
+      label: localaws version or commit
+      description: The output of `localaws version`.
+    validations:
+      required: true
+  - type: dropdown
+    id: service
+    attributes:
+      label: Which service?
+      options:
+        - S3
+        - SQS
+        - SNS
+        - DynamoDB
+        - Secrets Manager
+        - SSM Parameter Store
+        - STS
+        - IAM
+        - the CLI or the kind runtime
+        - container image
+    validations:
+      required: true
+  - type: input
+    id: client
+    attributes:
+      label: Client and version
+      description: The SDK, CLI or tool that made the call, e.g. aws-sdk-go-v2 service/s3 v1.80.0, AWS CLI 2.27, Terraform AWS provider 6.0.
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What did you call, what came back, and what does AWS return instead?
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: localaws logs
+      description: From `localaws logs`, or the process's output with `-runtime process`.
+      render: shell

@@ -1,0 +1,10 @@
+localaws: AWS APIs on one port, in memory, for tests and local development
+Copyright 2026 Blair Hamilton
+
+This product is licensed under the Apache License, Version 2.0.
+You may obtain a copy of the License in the LICENSE file, or at
+http://www.apache.org/licenses/LICENSE-2.0
+
+The services are independent implementations of the AWS wire protocols. They
+contain no code from any AWS SDK; the AWS SDK for Go is a test-only
+dependency under its own license.

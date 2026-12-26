@@ -6,14 +6,25 @@ same setup runs on any machine or CI runner with docker. Point any AWS SDK, the 
 `http://localhost:4566`, as you would LocalStack.
 
 ```sh
-make build image                 # -> dist/localaws, and the localaws:<version> image
-./dist/localaws start            # creates kind cluster "localaws", runs the gateway in it, publishes :4566
-eval "$(./dist/localaws env)"    # AWS_ENDPOINT_URL=http://localhost:4566, test credentials, us-east-1
+brew install blairham/tap/localaws
+localaws start                   # creates kind cluster "localaws", runs the gateway in it, publishes :4566
+eval "$(localaws env)"           # AWS_ENDPOINT_URL=http://localhost:4566, test credentials, us-east-1
 
 aws s3 mb s3://my-bucket
 aws sqs create-queue --queue-name jobs
 aws dynamodb list-tables
 ```
+
+## Install
+
+- **Homebrew:** `brew install blairham/tap/localaws` (a bottle for macOS and Linux, or built from source).
+- **Release archives:** linux and darwin, amd64 and arm64, on the
+  [releases page](https://github.com/blairham/localaws/releases), with a signed `checksums.txt`
+  ([SECURITY.md](SECURITY.md) shows how to verify it).
+- **Image:** `docker run -p 4566:4566 ghcr.io/blairham/localaws`. `localaws start` pulls the image of its own
+  version from there when this machine has none.
+- **From source:** `make build image` gives `dist/localaws` and the `localaws:<version>` image, which `start`
+  prefers over the published one.
 
 ## Services
 

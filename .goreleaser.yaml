@@ -1,0 +1,170 @@
+version: 2
+
+# GoReleaser configuration for localaws
+# See: https://goreleaser.com
+project_name: localaws
+
+builds:
+  - id: localaws
+    binary: localaws
+    main: ./cmd/localaws
+    env:
+      - CGO_ENABLED=0
+    # The image runs it in Linux containers; darwin is for the CLI on a laptop.
+    goos:
+      - linux
+      - darwin
+    goarch:
+      - amd64
+      - arm64
+    ldflags:
+      - -s -w -X main.Version={{ .Version }}
+
+archives:
+  - id: default
+    ids:
+      - localaws
+    formats:
+      - tar.gz
+    # this name template makes the OS and Arch compatible with the results of uname.
+    name_template: >-
+      {{ .ProjectName }}_ {{- title .Os }}_ {{- if eq .Arch "amd64" }}x86_64 {{- else }}{{ .Arch }}{{ end }}
+
+# macOS signing and notarization, as the other blairham tools do. Gated on
+# isEnvSet, so releases still succeed unsigned when the secrets are absent.
+notarize:
+  macos:
+    - enabled: '{{ isEnvSet "MACOS_SIGN_P12" }}'
+      ids:
+        - localaws
+      sign:
+        certificate: "{{.Env.MACOS_SIGN_P12}}"
+        password: "{{.Env.MACOS_SIGN_PASSWORD}}"
+      notarize:
+        issuer_id: "{{.Env.MACOS_NOTARY_ISSUER_ID}}"
+        key_id: "{{.Env.MACOS_NOTARY_KEY_ID}}"
+        key: "{{.Env.MACOS_NOTARY_KEY}}"
+        wait: true
+
+# The image `localaws start` pulls when this machine has none:
+# ghcr.io/blairham/localaws:<version>, the same binary as the archives.
+#
+# dockers_v2 traps (measured on blairham/sh): --snapshot builds per-arch and
+# never the index, so verify against a real registry; the release workflow
+# needs docker/setup-buildx-action, because the runner's default driver cannot
+# push a manifest list; SBOM attestation is on by default, so it is off.
+dockers_v2:
+  - id: image
+    ids:
+      - localaws
+    images:
+      - ghcr.io/blairham/localaws
+    dockerfile: Dockerfile
+    flags:
+      - --target=release
+    platforms:
+      - linux/amd64
+      - linux/arm64
+    sbom: false
+    # `latest` moves only on a real release, never a prerelease tag.
+    tags:
+      - "{{ .Version }}"
+      - "{{ if not .Prerelease }}latest{{ end }}"
+    labels:
+      org.opencontainers.image.title: localaws
+      org.opencontainers.image.description: AWS APIs on one port, in memory, for tests and local development
+      org.opencontainers.image.url: https://github.com/blairham/localaws
+      org.opencontainers.image.source: https://github.com/blairham/localaws
+      org.opencontainers.image.licenses: Apache-2.0
+      org.opencontainers.image.version: "{{ .Version }}"
+      org.opencontainers.image.revision: "{{ .FullCommit }}"
+      org.opencontainers.image.created: "{{ .Date }}"
+
+# The Homebrew formula, built from source with a bottle per platform.
+# homebrew_bottles comes from blairham/goreleaser (goreleaser/goreleaser#7342),
+# which release.yml selects with goreleaser-ref; official GoReleaser rejects
+# this key. The token is minted from the release app by go-release.yml.
+homebrew_bottles:
+  - name: localaws
+    ids:
+      - localaws
+    repository:
+      owner: blairham
+      name: homebrew-tap
+      token: "{{ .Env.HOMEBREW_TAP_TOKEN }}"
+    homepage: https://github.com/blairham/localaws
+    description: AWS APIs on one port, in memory, for tests and local development
+    license: Apache-2.0
+    # A prerelease does not move the formula.
+    skip_upload: auto
+    bottles:
+      github_packages: blairham/localaws
+    test: |
+      system "#{bin}/localaws", "version"
+
+# The tarball the formula's `url` points at, for building from source.
+source:
+  enabled: true
+
+checksum:
+  name_template: 'checksums.txt'
+
+# Keyless cosign signatures, from the release workflow's GitHub identity
+# (blairham/.github's go-release.yml): no key to store or leak, and the
+# certificate names that workflow, this repository and the tag. Signing
+# checksums.txt covers every archive, since it lists each one's digest. See
+# SECURITY.md for how to verify.
+signs:
+  - cmd: cosign
+    signature: "${artifact}.sigstore.json"
+    args:
+      - sign-blob
+      - "--bundle=${signature}"
+      - "${artifact}"
+      - "--yes"
+    artifacts: checksum
+
+# Each published image, by digest. cosign attaches the signature to the image
+# in ghcr.io.
+docker_signs:
+  - cmd: cosign
+    args:
+      - sign
+      - "${artifact}@${digest}"
+      - "--yes"
+
+snapshot:
+  version_template: "{{ incpatch .Version }}-next"
+
+# The release notes are the tag's CHANGELOG.md section, passed by
+# blairham/.github's go-release.yml with --release-notes, which replaces this
+# generated list. Do not set `changelog.disable`: it also skips the stage that
+# loads --release-notes, and the release would go out with empty notes.
+changelog:
+  sort: asc
+  use: github
+  groups:
+    - title: Features
+      regexp: '^.*?feat(\([[:word:]]+\))??!?:.+$'
+      order: 0
+    - title: Bug Fixes
+      regexp: '^.*?fix(\([[:word:]]+\))??!?:.+$'
+      order: 1
+    - title: Other
+      order: 999
+  filters:
+    exclude:
+      - '^docs:'
+      - '^test:'
+      - '^chore:'
+
+release:
+  draft: false
+  replace_existing_draft: true
+  # No target_commitish: the tag already exists, and naming a commit makes
+  # GitHub treat the release as a ref write, which needs the workflows
+  # permission GITHUB_TOKEN cannot have when the range touches workflows.
+  prerelease: auto
+  mode: replace
+  footer: |
+    **Full Changelog**: https://github.com/blairham/localaws/compare/{{ .PreviousTag }}...{{ .Tag }}
