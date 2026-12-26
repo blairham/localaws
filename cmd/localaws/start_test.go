@@ -39,7 +39,7 @@ func TestServeConfigEnabled(t *testing.T) {
 	if got, err := (&serveConfig{}).enabled(); err != nil || got != nil {
 		t.Errorf("no -services: enabled = %v, %v; want all (nil)", got, err)
 	}
-	if _, err := (&serveConfig{services: "s3,lambda"}).enabled(); err == nil {
+	if _, err := (&serveConfig{services: "s3,glacier"}).enabled(); err == nil {
 		t.Error("an unknown service: want an error")
 	}
 }

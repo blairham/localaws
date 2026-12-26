@@ -10,6 +10,7 @@ package gateway
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -23,6 +24,7 @@ import (
 	"github.com/blairham/localaws/internal/dynamodb"
 	"github.com/blairham/localaws/internal/iam"
 	"github.com/blairham/localaws/internal/kms"
+	"github.com/blairham/localaws/internal/lambda"
 	"github.com/blairham/localaws/internal/logs"
 	"github.com/blairham/localaws/internal/s3"
 	"github.com/blairham/localaws/internal/secretsmanager"
@@ -37,6 +39,7 @@ const (
 	svcDynamoDB       = "dynamodb"
 	svcIAM            = "iam"
 	svcKMS            = "kms"
+	svcLambda         = "lambda"
 	svcLogs           = "logs"
 	svcS3             = "s3"
 	svcSecretsManager = "secretsmanager"
@@ -47,7 +50,19 @@ const (
 )
 
 // Services lists every service localaws emulates, in display order.
-var Services = []string{svcDynamoDB, svcIAM, svcKMS, svcLogs, svcS3, svcSecretsManager, svcSNS, svcSQS, svcSSM, svcSTS}
+var Services = []string{
+	svcDynamoDB,
+	svcIAM,
+	svcKMS,
+	svcLambda,
+	svcLogs,
+	svcS3,
+	svcSecretsManager,
+	svcSNS,
+	svcSQS,
+	svcSSM,
+	svcSTS,
+}
 
 // Gateway is the edge router.
 type Gateway struct {
@@ -82,6 +97,9 @@ func New(enabled []string, version string, log *slog.Logger) *Gateway {
 func (g *Gateway) Reset() {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	for _, h := range g.handlers {
+		g.release(h)
+	}
 	g.queue = nil
 	g.handlers = map[string]http.Handler{}
 	for name := range g.enabled {
@@ -101,6 +119,8 @@ func (g *Gateway) build(name string) http.Handler {
 		return iam.New()
 	case svcKMS:
 		return kms.New()
+	case svcLambda:
+		return lambda.New(lambda.NewProcessExecutor())
 	case svcLogs:
 		return logs.New()
 	case svcS3:
@@ -156,6 +176,7 @@ func (g *Gateway) Disable(names ...string) error {
 	defer g.mu.Unlock()
 	for _, name := range names {
 		delete(g.enabled, name)
+		g.release(g.handlers[name])
 		delete(g.handlers, name)
 	}
 	if !g.enabled[svcSQS] && !g.enabled[svcSNS] {
@@ -426,4 +447,26 @@ func (g *Gateway) writeJSON(w http.ResponseWriter, status int, v any) {
 	if err := json.NewEncoder(w).Encode(v); err != nil {
 		g.log.Debug("writing response", "error", err)
 	}
+}
+
+// release stops what a service started (Lambda's function runtimes), for
+// a service that is disabled or reset. It is called with g.mu held.
+func (g *Gateway) release(h http.Handler) {
+	if c, ok := h.(io.Closer); ok {
+		if err := c.Close(); err != nil {
+			g.log.Warn("stopping a service", "error", err)
+		}
+	}
+}
+
+// Close stops what every service started; the gateway serves nothing
+// useful afterwards.
+func (g *Gateway) Close() error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for name, h := range g.handlers {
+		g.release(h)
+		delete(g.handlers, name)
+	}
+	return nil
 }

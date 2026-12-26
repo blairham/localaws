@@ -21,6 +21,7 @@ const serviceNames: Record<string, string> = {
   dynamodb: "DynamoDB",
   iam: "IAM",
   kms: "Key Management Service (KMS)",
+  lambda: "Lambda",
   logs: "CloudWatch Logs",
   s3: "S3",
   secretsmanager: "Secrets Manager",
