@@ -19,6 +19,7 @@ import (
 	"github.com/blairham/localaws/internal/awsproto"
 	"github.com/blairham/localaws/internal/dynamodb"
 	"github.com/blairham/localaws/internal/iam"
+	"github.com/blairham/localaws/internal/kms"
 	"github.com/blairham/localaws/internal/s3"
 	"github.com/blairham/localaws/internal/secretsmanager"
 	"github.com/blairham/localaws/internal/sns"
@@ -31,6 +32,7 @@ import (
 const (
 	svcDynamoDB       = "dynamodb"
 	svcIAM            = "iam"
+	svcKMS            = "kms"
 	svcS3             = "s3"
 	svcSecretsManager = "secretsmanager"
 	svcSNS            = "sns"
@@ -40,7 +42,7 @@ const (
 )
 
 // Services lists every service localaws emulates, in display order.
-var Services = []string{svcDynamoDB, svcIAM, svcS3, svcSecretsManager, svcSNS, svcSQS, svcSSM, svcSTS}
+var Services = []string{svcDynamoDB, svcIAM, svcKMS, svcS3, svcSecretsManager, svcSNS, svcSQS, svcSSM, svcSTS}
 
 // Gateway is the edge router.
 type Gateway struct {
@@ -72,6 +74,7 @@ func (g *Gateway) Reset() {
 	h := map[string]http.Handler{
 		svcDynamoDB:       dynamodb.New(),
 		svcIAM:            iam.New(),
+		svcKMS:            kms.New(),
 		svcS3:             s3.New(),
 		svcSecretsManager: secretsmanager.New(),
 		svcSNS:            sns.New(q),
@@ -95,6 +98,7 @@ var targetPrefixes = map[string]string{
 	"AmazonSQS":         svcSQS,
 	"secretsmanager":    svcSecretsManager,
 	"AmazonSSM":         svcSSM,
+	"TrentService":      svcKMS,
 }
 
 var queryActions = map[string]string{
