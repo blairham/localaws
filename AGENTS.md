@@ -35,6 +35,7 @@ internal/sns/         query protocol; delivers to sqs in-process and to http(s) 
 internal/dynamodb/    JSON; value.go (attribute values), expr.go (expression parser and evaluator)
 internal/iam/         query protocol; global (no region in ARNs); principals.go, policies.go; nothing is enforced
 internal/kms/         JSON (TrentService); real crypto in crypto.go (the "lkms" ciphertext format names its key); grants.go
+internal/logs/        JSON (Logs_20140328); filter.go is the filter-pattern engine (terms, %regex%, JSON); filters.go stores metric and subscription filters
 internal/secretsmanager/, internal/ssm/, internal/sts/
 ```
 
