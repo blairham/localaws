@@ -12,24 +12,9 @@ import Toggle from "@cloudscape-design/components/toggle";
 import { useState } from "react";
 
 import { consolePages } from "../App";
+import { overviewPath, recent, serviceNames } from "../services";
 import { endpoint, health, setServices } from "../aws";
 import { href, useBreadcrumbs, useConsole, useFollow, useLoad } from "../context";
-
-// Display names for every service localaws emulates; the gateway's health
-// endpoint says which are running.
-const serviceNames: Record<string, string> = {
-  dynamodb: "DynamoDB",
-  iam: "IAM",
-  kms: "Key Management Service (KMS)",
-  lambda: "Lambda",
-  logs: "CloudWatch Logs",
-  s3: "S3",
-  secretsmanager: "Secrets Manager",
-  sns: "Simple Notification Service (SNS)",
-  sqs: "Simple Queue Service (SQS)",
-  ssm: "Systems Manager Parameter Store",
-  sts: "Security Token Service (STS)",
-};
 
 export function Home() {
   useBreadcrumbs([]);
@@ -51,12 +36,29 @@ export function Home() {
       setBusy("");
     }
   };
+  const recents = recent();
   const services = Object.entries(data?.services ?? {}).map(([id, status]) => ({ id, status }));
   const env = `export AWS_ENDPOINT_URL=${endpoint}\nexport AWS_REGION=${region}\nexport AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test`;
 
   return (
     <ContentLayout header={<Header variant="h1" description="AWS services, emulated locally on one port.">localaws console</Header>}>
       <SpaceBetween size="l">
+        {recents.length > 0 && (
+          <Container header={<Header variant="h2">Recently visited</Header>}>
+            <ColumnLayout columns={3} variant="text-grid" data-testid="recent">
+              {recents.map((s) => (
+                <div key={s.id}>
+                  <div>
+                    <Link href={href(overviewPath(s))} onFollow={follow} fontSize="heading-s">
+                      {s.title}
+                    </Link>
+                  </div>
+                  <Box variant="small">{s.description}</Box>
+                </div>
+              ))}
+            </ColumnLayout>
+          </Container>
+        )}
         <Container header={<Header variant="h2">Connect</Header>}>
           <ColumnLayout columns={3} variant="text-grid">
             <div>

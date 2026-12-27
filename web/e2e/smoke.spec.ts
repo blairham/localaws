@@ -24,10 +24,3 @@ for (const [route, heading] of pages) {
     await expect(page.getByRole("heading", { level: 1, name: heading })).toBeVisible();
   });
 }
-
-test("home lists the running services", async ({ console: page }) => {
-  await open(page, "/");
-  for (const name of ["S3", "SQS", "Kinesis", "EventBridge", "Lambda"]) {
-    await expect(page.getByRole("navigation").getByRole("link", { name, exact: true })).toBeVisible();
-  }
-});

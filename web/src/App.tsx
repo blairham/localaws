@@ -5,7 +5,7 @@ import SideNavigation from "@cloudscape-design/components/side-navigation";
 import TopNavigation from "@cloudscape-design/components/top-navigation";
 import { applyMode, Mode } from "@cloudscape-design/global-styles";
 import { useEffect, useState } from "react";
-import { Route, Routes, useLocation } from "react-router-dom";
+import { Route, Routes, useLocation, useNavigate } from "react-router-dom";
 
 import { accountId, regions, reset } from "./aws";
 import { href, useConsole, useFollow } from "./context";
@@ -36,23 +36,14 @@ import { Secret } from "./pages/Secret";
 import { Secrets } from "./pages/Secrets";
 import { SQSQueue } from "./pages/SQSQueue";
 import { SQSQueues } from "./pages/SQSQueues";
+import { ServiceOverview } from "./pages/ServiceOverview";
+import { ServiceSearch } from "./ServiceSearch";
+import { categories, overviewPath, recent, serviceOf, services, visit } from "./services";
 
-// The services with console pages, in the side navigation's order. Others
-// appear on the home page with their status but no link yet.
-export const consolePages: Record<string, { title: string; path: string }> = {
-  dynamodb: { title: "DynamoDB", path: "/dynamodb/tables" },
-  events: { title: "EventBridge", path: "/events/buses" },
-  kinesis: { title: "Kinesis", path: "/kinesis/streams" },
-  iam: { title: "IAM", path: "/iam/users" },
-  kms: { title: "Key Management Service", path: "/kms/keys" },
-  lambda: { title: "Lambda", path: "/lambda/functions" },
-  logs: { title: "CloudWatch Logs", path: "/logs/groups" },
-  s3: { title: "S3", path: "/s3/buckets" },
-  secretsmanager: { title: "Secrets Manager", path: "/secretsmanager/secrets" },
-  sns: { title: "Simple Notification Service", path: "/sns/topics" },
-  sqs: { title: "SQS", path: "/sqs/queues" },
-  ssm: { title: "Parameter Store", path: "/ssm/parameters" },
-};
+/** consolePages is each service's first page, by id; services.ts is the catalog. */
+export const consolePages: Record<string, { title: string; path: string }> = Object.fromEntries(
+  services.map((s) => [s.id, { title: s.title, path: s.sections[0].path }]),
+);
 
 function useDarkMode(): [boolean, (v: boolean) => void] {
   const [dark, setDark] = useState(() => localStorage.getItem("localaws.dark") === "true");
@@ -69,13 +60,37 @@ export function App() {
   const location = useLocation();
   const [dark, setDark] = useDarkMode();
   const [navOpen, setNavOpen] = useState(true);
+  const navigate = useNavigate();
+  const service = serviceOf(location.pathname);
+  useEffect(() => {
+    if (service) visit(service);
+  }, [service]);
+  const recents = recent();
 
   return (
     <>
       <div id="top-nav" style={{ position: "sticky", top: 0, zIndex: 1002 }}>
         <TopNavigation
           identity={{ href: href("/"), title: "localaws", onFollow: follow }}
+          search={<ServiceSearch />}
           utilities={[
+            {
+              type: "menu-dropdown",
+              text: "Services",
+              iconName: "grid-view",
+              title: "Services",
+              items: [
+                ...(recents.length
+                  ? [{ id: "recent", text: "Recently visited", items: recents.map((s) => ({ id: s.id, text: s.title })) }]
+                  : []),
+                ...categories.map((c) => ({
+                  id: c,
+                  text: c,
+                  items: services.filter((s) => s.category === c).map((s) => ({ id: `${c}/${s.id}`, text: s.title })),
+                })),
+              ],
+              onItemClick: (e) => navigate(`/${e.detail.id.split("/").pop()}`),
+            },
             {
               type: "menu-dropdown",
               text: region,
@@ -109,18 +124,28 @@ export function App() {
         headerSelector="#top-nav"
         navigationOpen={navOpen}
         onNavigationChange={(e) => setNavOpen(e.detail.open)}
+        // As in the AWS console, the side navigation is the current
+        // service's own; the console home has none.
+        navigationHide={!service}
         navigation={
-          <SideNavigation
-            header={{ text: "Services", href: href("/") }}
-            activeHref={href(
-              Object.values(consolePages).find((p) => location.pathname.split("/")[1] === p.path.split("/")[1])?.path ??
-                location.pathname,
-            )}
-            onFollow={follow}
-            items={Object.values(consolePages)
-              .sort((a, b) => a.title.localeCompare(b.title))
-              .map((p) => ({ type: "link", text: p.title, href: href(p.path) }))}
-          />
+          service && (
+            <SideNavigation
+              header={{ text: service.title, href: href(overviewPath(service)) }}
+              activeHref={href(
+                service.sections
+                  .map((s) => s.path)
+                  .filter((p) => location.pathname === p || location.pathname.startsWith(`${p}/`))
+                  .sort((a, b) => b.length - a.length)[0] ?? location.pathname,
+              )}
+              onFollow={follow}
+              items={[
+                { type: "link", text: "Overview", href: href(overviewPath(service)) },
+                ...service.sections.map((s) => ({ type: "link" as const, text: s.text, href: href(s.path) })),
+                { type: "divider" },
+                { type: "link", text: "Console home", href: href("/") },
+              ]}
+            />
+          )
         }
         breadcrumbs={<BreadcrumbGroup items={breadcrumbs} onFollow={follow} />}
         notifications={<Flashbar items={flash} stackItems />}
@@ -158,6 +183,7 @@ export function App() {
             <Route path="/events/buses/:bus/rules/:rule" element={<EventRule />} />
             <Route path="/kinesis/streams" element={<KinesisStreams />} />
             <Route path="/kinesis/streams/:stream" element={<KinesisStream />} />
+            <Route path="/:service" element={<ServiceOverview />} />
             <Route path="*" element={<NotFound />} />
           </Routes>
         }
