@@ -29,7 +29,7 @@ function Overview({ service }: { service: Service }) {
       Promise.all(
         service.sections.map(async (s) => {
           try {
-            return { n: s.count ? await s.count(region) : undefined };
+            return { n: s.list ? (await s.list(region)).length : undefined };
           } catch (e) {
             return { error: errorText(e) };
           }

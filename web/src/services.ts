@@ -14,11 +14,20 @@ import { DescribeParametersCommand } from "@aws-sdk/client-ssm";
 import { dynamodb, events, iam, kinesis, kms, lambda, logs, s3, secrets, sns, sqs, ssm } from "./aws";
 
 /** A page in a service's side navigation. */
+import type { IconProps } from "@cloudscape-design/components/icon";
+
+/** A resource a section lists: what the search finds by name. */
+export interface Resource {
+  name: string;
+  path: string;
+}
+
+/** A page in a service's side navigation. */
 export interface Section {
   text: string;
   path: string;
-  /** count is how many resources the section lists, for the overview page. */
-  count?: (region: string) => Promise<number>;
+  /** list is every resource the section lists, for counts and the search. */
+  list?: (region: string) => Promise<Resource[]>;
 }
 
 /** A service in the console: where it is found and what its navigation holds. */
@@ -29,6 +38,8 @@ export interface Service {
   short?: string;
   description: string;
   category: Category;
+  /** icon is the generic icon drawn on the category's color. */
+  icon: IconProps.Name;
   sections: Section[];
 }
 
@@ -43,18 +54,46 @@ export const categories = [
 ] as const;
 export type Category = (typeof categories)[number];
 
-/** pages counts every item a paginated list returns, following its token. */
-async function pages<T>(first: (token?: string) => Promise<{ items?: T[]; next?: string }>): Promise<number> {
-  let n = 0;
+/** categoryColor is each category's color, for service icons. */
+export const categoryColor: Record<Category, string> = {
+  Compute: "#d45b07",
+  Storage: "#4f7a0f",
+  Database: "#3b48cc",
+  Analytics: "#7b3fe4",
+  "Application integration": "#c7135f",
+  "Management and governance": "#b0186b",
+  "Security, identity and compliance": "#c42b3f",
+};
+
+/** categoryIcon is each category's generic icon. */
+export const categoryIcon: Record<Category, IconProps.Name> = {
+  Compute: "settings",
+  Storage: "folder-open",
+  Database: "view-horizontal",
+  Analytics: "pie-chart",
+  "Application integration": "share",
+  "Management and governance": "sliders",
+  "Security, identity and compliance": "security",
+};
+
+/** collect gathers every item a paginated list returns, following its token. */
+async function collect<T>(first: (token?: string) => Promise<{ items?: T[]; next?: string }>): Promise<T[]> {
+  const all: T[] = [];
   let token: string | undefined;
   for (let i = 0; i < 1000; i++) {
     const page = await first(token);
-    n += page.items?.length ?? 0;
+    all.push(...(page.items ?? []));
     token = page.next;
     if (!token) break;
   }
-  return n;
+  return all;
 }
+
+/** named turns names into resources under a detail route. */
+const named = (base: string, names: (string | undefined)[]): Resource[] =>
+  names.filter((n): n is string => !!n).map((name) => ({ name, path: `${base}/${encodeURIComponent(name)}` }));
+
+const lastSegment = (s: string, sep: string) => s.slice(s.lastIndexOf(sep) + 1);
 
 /** The services with console pages, by id (the name -services takes). */
 export const services: Service[] = [
@@ -63,14 +102,18 @@ export const services: Service[] = [
     title: "Lambda",
     description: "Run code from a zip package without managing servers.",
     category: "Compute",
+    icon: "script",
     sections: [
       {
         text: "Functions",
         path: "/lambda/functions",
-        count: (r) => pages(async (t) => {
-          const o = await lambda(r).send(new ListFunctionsCommand({ Marker: t }));
-          return { items: o.Functions, next: o.NextMarker };
-        }),
+        list: async (r) => {
+          const fns = await collect(async (t) => {
+            const o = await lambda(r).send(new ListFunctionsCommand({ Marker: t }));
+            return { items: o.Functions, next: o.NextMarker };
+          });
+          return named("/lambda/functions", fns.map((f) => f.FunctionName));
+        },
       },
     ],
   },
@@ -80,11 +123,13 @@ export const services: Service[] = [
     short: "Simple Storage Service",
     description: "Object storage in buckets, with the S3 API.",
     category: "Storage",
+    icon: "folder",
     sections: [
       {
         text: "Buckets",
         path: "/s3/buckets",
-        count: async (r) => (await s3(r).send(new ListBucketsCommand({}))).Buckets?.length ?? 0,
+        list: async (r) =>
+          named("/s3/buckets", ((await s3(r).send(new ListBucketsCommand({}))).Buckets ?? []).map((b) => b.Name)),
       },
     ],
   },
@@ -93,14 +138,19 @@ export const services: Service[] = [
     title: "DynamoDB",
     description: "Key-value and document tables with indexes, queries and transactions.",
     category: "Database",
+    icon: "list-view",
     sections: [
       {
         text: "Tables",
         path: "/dynamodb/tables",
-        count: (r) => pages(async (t) => {
-          const o = await dynamodb(r).send(new ListTablesCommand({ ExclusiveStartTableName: t }));
-          return { items: o.TableNames, next: o.LastEvaluatedTableName };
-        }),
+        list: async (r) =>
+          named(
+            "/dynamodb/tables",
+            await collect(async (t) => {
+              const o = await dynamodb(r).send(new ListTablesCommand({ ExclusiveStartTableName: t }));
+              return { items: o.TableNames, next: o.LastEvaluatedTableName };
+            }),
+          ),
       },
     ],
   },
@@ -110,14 +160,19 @@ export const services: Service[] = [
     short: "Kinesis Data Streams",
     description: "Ordered streams of records, partitioned into shards.",
     category: "Analytics",
+    icon: "bar-chart",
     sections: [
       {
         text: "Data streams",
         path: "/kinesis/streams",
-        count: (r) => pages(async (t) => {
-          const o = await kinesis(r).send(new ListStreamsCommand({ NextToken: t }));
-          return { items: o.StreamNames, next: o.HasMoreStreams ? o.NextToken : undefined };
-        }),
+        list: async (r) =>
+          named(
+            "/kinesis/streams",
+            await collect(async (t) => {
+              const o = await kinesis(r).send(new ListStreamsCommand({ NextToken: t }));
+              return { items: o.StreamNames, next: o.HasMoreStreams ? o.NextToken : undefined };
+            }),
+          ),
       },
     ],
   },
@@ -127,14 +182,18 @@ export const services: Service[] = [
     short: "SQS",
     description: "Standard and FIFO message queues.",
     category: "Application integration",
+    icon: "envelope",
     sections: [
       {
         text: "Queues",
         path: "/sqs/queues",
-        count: (r) => pages(async (t) => {
-          const o = await sqs(r).send(new ListQueuesCommand({ NextToken: t, MaxResults: 1000 }));
-          return { items: o.QueueUrls, next: o.NextToken };
-        }),
+        list: async (r) => {
+          const urls = await collect(async (t) => {
+            const o = await sqs(r).send(new ListQueuesCommand({ NextToken: t, MaxResults: 1000 }));
+            return { items: o.QueueUrls, next: o.NextToken };
+          });
+          return named("/sqs/queues", urls.map((u) => lastSegment(u, "/")));
+        },
       },
     ],
   },
@@ -144,14 +203,18 @@ export const services: Service[] = [
     short: "SNS",
     description: "Topics that fan messages out to queues and HTTP endpoints.",
     category: "Application integration",
+    icon: "notification",
     sections: [
       {
         text: "Topics",
         path: "/sns/topics",
-        count: (r) => pages(async (t) => {
-          const o = await sns(r).send(new ListTopicsCommand({ NextToken: t }));
-          return { items: o.Topics, next: o.NextToken };
-        }),
+        list: async (r) => {
+          const topics = await collect(async (t) => {
+            const o = await sns(r).send(new ListTopicsCommand({ NextToken: t }));
+            return { items: o.Topics, next: o.NextToken };
+          });
+          return named("/sns/topics", topics.map((x) => x.TopicArn && lastSegment(x.TopicArn, ":")));
+        },
       },
     ],
   },
@@ -161,14 +224,18 @@ export const services: Service[] = [
     short: "CloudWatch Events",
     description: "Event buses and rules that route events to targets.",
     category: "Application integration",
+    icon: "share",
     sections: [
       {
         text: "Event buses",
         path: "/events/buses",
-        count: (r) => pages(async (t) => {
-          const o = await events(r).send(new ListEventBusesCommand({ NextToken: t }));
-          return { items: o.EventBuses, next: o.NextToken };
-        }),
+        list: async (r) => {
+          const buses = await collect(async (t) => {
+            const o = await events(r).send(new ListEventBusesCommand({ NextToken: t }));
+            return { items: o.EventBuses, next: o.NextToken };
+          });
+          return named("/events/buses", buses.map((b) => b.Name));
+        },
       },
     ],
   },
@@ -178,14 +245,18 @@ export const services: Service[] = [
     short: "CloudWatch Logs",
     description: "Log groups, streams and events, searched with filter patterns.",
     category: "Management and governance",
+    icon: "file",
     sections: [
       {
         text: "Log groups",
         path: "/logs/groups",
-        count: (r) => pages(async (t) => {
-          const o = await logs(r).send(new DescribeLogGroupsCommand({ nextToken: t }));
-          return { items: o.logGroups, next: o.nextToken };
-        }),
+        list: async (r) => {
+          const groups = await collect(async (t) => {
+            const o = await logs(r).send(new DescribeLogGroupsCommand({ nextToken: t }));
+            return { items: o.logGroups, next: o.nextToken };
+          });
+          return named("/logs/groups", groups.map((g) => g.logGroupName));
+        },
       },
     ],
   },
@@ -195,14 +266,18 @@ export const services: Service[] = [
     short: "Parameter Store SSM",
     description: "Configuration and secrets as a hierarchy of parameters.",
     category: "Management and governance",
+    icon: "sliders",
     sections: [
       {
         text: "Parameter Store",
         path: "/ssm/parameters",
-        count: (r) => pages(async (t) => {
-          const o = await ssm(r).send(new DescribeParametersCommand({ NextToken: t }));
-          return { items: o.Parameters, next: o.NextToken };
-        }),
+        list: async (r) => {
+          const params = await collect(async (t) => {
+            const o = await ssm(r).send(new DescribeParametersCommand({ NextToken: t }));
+            return { items: o.Parameters, next: o.NextToken };
+          });
+          return named("/ssm/parameters", params.map((p) => p.Name));
+        },
       },
     ],
   },
@@ -212,30 +287,42 @@ export const services: Service[] = [
     short: "Identity and Access Management",
     description: "Users, roles and policies. Policies are stored, never enforced.",
     category: "Security, identity and compliance",
+    icon: "group",
     sections: [
       {
         text: "Users",
         path: "/iam/users",
-        count: () => pages(async (t) => {
-          const o = await iam().send(new ListUsersCommand({ Marker: t }));
-          return { items: o.Users, next: o.IsTruncated ? o.Marker : undefined };
-        }),
+        list: async () => {
+          const users = await collect(async (t) => {
+            const o = await iam().send(new ListUsersCommand({ Marker: t }));
+            return { items: o.Users, next: o.IsTruncated ? o.Marker : undefined };
+          });
+          return named("/iam/users", users.map((u) => u.UserName));
+        },
       },
       {
         text: "Roles",
         path: "/iam/roles",
-        count: () => pages(async (t) => {
-          const o = await iam().send(new ListRolesCommand({ Marker: t }));
-          return { items: o.Roles, next: o.IsTruncated ? o.Marker : undefined };
-        }),
+        list: async () => {
+          const roles = await collect(async (t) => {
+            const o = await iam().send(new ListRolesCommand({ Marker: t }));
+            return { items: o.Roles, next: o.IsTruncated ? o.Marker : undefined };
+          });
+          return named("/iam/roles", roles.map((x) => x.RoleName));
+        },
       },
       {
         text: "Policies",
         path: "/iam/policies",
-        count: () => pages(async (t) => {
-          const o = await iam().send(new ListPoliciesCommand({ Marker: t, Scope: "Local" }));
-          return { items: o.Policies, next: o.IsTruncated ? o.Marker : undefined };
-        }),
+        list: async () => {
+          const policies = await collect(async (t) => {
+            const o = await iam().send(new ListPoliciesCommand({ Marker: t, Scope: "Local" }));
+            return { items: o.Policies, next: o.IsTruncated ? o.Marker : undefined };
+          });
+          return policies
+            .filter((p) => p.PolicyName && p.Arn)
+            .map((p) => ({ name: p.PolicyName!, path: `/iam/policies/${encodeURIComponent(p.Arn!)}` }));
+        },
       },
     ],
   },
@@ -245,14 +332,18 @@ export const services: Service[] = [
     short: "KMS",
     description: "Encryption, signing and MAC keys with real cryptography.",
     category: "Security, identity and compliance",
+    icon: "key",
     sections: [
       {
         text: "Customer managed keys",
         path: "/kms/keys",
-        count: (r) => pages(async (t) => {
-          const o = await kms(r).send(new ListKeysCommand({ Marker: t }));
-          return { items: o.Keys, next: o.Truncated ? o.NextMarker : undefined };
-        }),
+        list: async (r) => {
+          const keys = await collect(async (t) => {
+            const o = await kms(r).send(new ListKeysCommand({ Marker: t }));
+            return { items: o.Keys, next: o.Truncated ? o.NextMarker : undefined };
+          });
+          return named("/kms/keys", keys.map((k) => k.KeyId));
+        },
       },
     ],
   },
@@ -261,18 +352,46 @@ export const services: Service[] = [
     title: "Secrets Manager",
     description: "Secrets with versions, staging labels and scheduled deletion.",
     category: "Security, identity and compliance",
+    icon: "lock-private",
     sections: [
       {
         text: "Secrets",
         path: "/secretsmanager/secrets",
-        count: (r) => pages(async (t) => {
-          const o = await secrets(r).send(new ListSecretsCommand({ NextToken: t }));
-          return { items: o.SecretList, next: o.NextToken };
-        }),
+        list: async (r) => {
+          const list = await collect(async (t) => {
+            const o = await secrets(r).send(new ListSecretsCommand({ NextToken: t }));
+            return { items: o.SecretList, next: o.NextToken };
+          });
+          return named("/secretsmanager/secrets", list.map((s) => s.Name));
+        },
       },
     ],
   },
 ];
+
+/** findResources is every resource in the region whose name contains the query, by service. */
+export async function findResources(
+  region: string,
+  query: string,
+): Promise<{ service: Service; section: Section; resource: Resource }[]> {
+  const q = query.trim().toLowerCase();
+  if (!q) return [];
+  const found = await Promise.all(
+    services.flatMap((service) =>
+      service.sections.map(async (section) => {
+        try {
+          const all = section.list ? await section.list(region) : [];
+          return all.filter((r) => r.name.toLowerCase().includes(q)).map((resource) => ({ service, section, resource }));
+        } catch {
+          // A disabled service answers with an error; it simply finds nothing.
+          return [];
+        }
+      }),
+    ),
+  );
+  return found.flat();
+}
+
 
 /** Every service localaws emulates, by id, including those with no console pages. */
 export const serviceNames: Record<string, string> = {

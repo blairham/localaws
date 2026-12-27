@@ -6,6 +6,9 @@ import { HashRouter } from "react-router-dom";
 
 import { App } from "./App";
 import { ConsoleProvider } from "./context";
+import { lightTopNavigation } from "./lightTopNav";
+
+lightTopNavigation();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
