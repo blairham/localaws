@@ -1,11 +1,13 @@
 import AppLayout from "@cloudscape-design/components/app-layout";
+import Box from "@cloudscape-design/components/box";
+import Link from "@cloudscape-design/components/link";
 import BreadcrumbGroup from "@cloudscape-design/components/breadcrumb-group";
 import Flashbar from "@cloudscape-design/components/flashbar";
 import SideNavigation from "@cloudscape-design/components/side-navigation";
 import TopNavigation from "@cloudscape-design/components/top-navigation";
 import { applyMode, Mode } from "@cloudscape-design/global-styles";
 import { useEffect, useState } from "react";
-import { Route, Routes, useLocation, useNavigate } from "react-router-dom";
+import { Route, Routes, useLocation } from "react-router-dom";
 
 import { accountId, regions, reset } from "./aws";
 import { href, useConsole, useFollow } from "./context";
@@ -37,8 +39,10 @@ import { Secrets } from "./pages/Secrets";
 import { SQSQueue } from "./pages/SQSQueue";
 import { SQSQueues } from "./pages/SQSQueues";
 import { ServiceOverview } from "./pages/ServiceOverview";
+import { AllServices } from "./pages/AllServices";
 import { ServiceSearch } from "./ServiceSearch";
-import { categories, overviewPath, recent, serviceOf, services, visit } from "./services";
+import { ServicesMenu } from "./ServicesMenu";
+import { overviewPath, serviceOf, services, visit } from "./services";
 
 /** consolePages is each service's first page, by id; services.ts is the catalog. */
 export const consolePages: Record<string, { title: string; path: string }> = Object.fromEntries(
@@ -60,37 +64,25 @@ export function App() {
   const location = useLocation();
   const [dark, setDark] = useDarkMode();
   const [navOpen, setNavOpen] = useState(true);
-  const navigate = useNavigate();
   const service = serviceOf(location.pathname);
   useEffect(() => {
     if (service) visit(service);
   }, [service]);
-  const recents = recent();
 
   return (
     <>
       <div id="top-nav" style={{ position: "sticky", top: 0, zIndex: 1002 }}>
         <TopNavigation
           identity={{ href: href("/"), title: "localaws", onFollow: follow }}
-          search={<ServiceSearch />}
+          search={
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <ServicesMenu />
+              <div style={{ flex: 1 }}>
+                <ServiceSearch />
+              </div>
+            </div>
+          }
           utilities={[
-            {
-              type: "menu-dropdown",
-              text: "Services",
-              iconName: "grid-view",
-              title: "Services",
-              items: [
-                ...(recents.length
-                  ? [{ id: "recent", text: "Recently visited", items: recents.map((s) => ({ id: s.id, text: s.title })) }]
-                  : []),
-                ...categories.map((c) => ({
-                  id: c,
-                  text: c,
-                  items: services.filter((s) => s.category === c).map((s) => ({ id: `${c}/${s.id}`, text: s.title })),
-                })),
-              ],
-              onItemClick: (e) => navigate(`/${e.detail.id.split("/").pop()}`),
-            },
             {
               type: "menu-dropdown",
               text: region,
@@ -122,6 +114,7 @@ export function App() {
       </div>
       <AppLayout
         headerSelector="#top-nav"
+        footerSelector="#footer"
         navigationOpen={navOpen}
         onNavigationChange={(e) => setNavOpen(e.detail.open)}
         // As in the AWS console, the side navigation is the current
@@ -183,11 +176,45 @@ export function App() {
             <Route path="/events/buses/:bus/rules/:rule" element={<EventRule />} />
             <Route path="/kinesis/streams" element={<KinesisStreams />} />
             <Route path="/kinesis/streams/:stream" element={<KinesisStream />} />
+            <Route path="/services" element={<AllServices />} />
             <Route path="/:service" element={<ServiceOverview />} />
             <Route path="*" element={<NotFound />} />
           </Routes>
         }
       />
+      <Footer />
     </>
+  );
+}
+
+/** Footer is the bar along the bottom of every page, as the AWS console has. */
+function Footer() {
+  const follow = useFollow();
+  return (
+    <footer
+      id="footer"
+      style={{
+        position: "sticky",
+        bottom: 0,
+        zIndex: 1001,
+        display: "flex",
+        justifyContent: "space-between",
+        padding: "6px 20px",
+        fontSize: 12,
+        borderTop: "1px solid rgba(128,128,128,0.3)",
+      }}
+    >
+      <Box fontSize="body-s">
+        <Link href={href("/services")} onFollow={follow} fontSize="body-s">
+          All services
+        </Link>
+      </Box>
+      <Box fontSize="body-s" color="text-body-secondary">
+        localaws: AWS APIs, emulated locally. Not affiliated with Amazon Web Services.{" "}
+        <Link href="https://github.com/blairham/localaws" external fontSize="body-s">
+          GitHub
+        </Link>
+      </Box>
+    </footer>
   );
 }

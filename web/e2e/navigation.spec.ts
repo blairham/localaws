@@ -15,24 +15,83 @@ test("Alt+S focuses the service search, and a page name finds its page", async (
   const search = page.getByRole("combobox", { name: "Search services" });
   await expect(search).toBeFocused();
   await search.fill("roles");
-  await page.getByRole("option", { name: "IAM: Roles" }).click();
+  // A page is a feature of its service.
+  await page.getByRole("option", { name: /^Roles.*IAM feature/ }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Roles" })).toBeVisible();
 });
 
-test("the Services menu lists services by category", async ({ console: page }) => {
+test("the Services panel lists services by category", async ({ console: page }) => {
+  await open(page, "/lambda");
   await open(page, "/");
-  await page.getByRole("button", { name: "Services" }).click();
-  const menu = page.getByRole("menu");
-  for (const group of ["Compute", "Storage", "Database", "Analytics", "Application integration", "Security, identity and compliance"]) {
-    await expect(menu.getByText(group, { exact: true })).toBeVisible();
-  }
-  await page.getByRole("menuitem", { name: "EventBridge" }).click();
+  await page.getByRole("button", { name: "Services", exact: true }).click();
+  const panel = page.getByRole("dialog", { name: "Services" });
+  // It opens on the recently visited.
+  await expect(panel.getByRole("heading", { name: "Recently visited" })).toBeVisible();
+  await expect(panel.getByRole("link", { name: "Lambda", exact: true })).toBeVisible();
+  await panel.getByRole("link", { name: "Application integration" }).click();
+  await expect(panel.getByRole("link", { name: "Lambda", exact: true })).toHaveCount(0);
+  await expect(panel.getByRole("link", { name: "Simple Queue Service" })).toBeVisible();
+  await panel.getByRole("link", { name: "EventBridge" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "EventBridge" })).toBeVisible();
+  await expect(panel).toHaveCount(0);
+});
+
+test("the All services page lists every category", async ({ console: page }) => {
+  await open(page, "/");
+  await page.getByRole("button", { name: "All services" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "All services" })).toBeVisible();
+  const security = page.getByRole("region", { name: "Security, identity and compliance" });
+  for (const name of ["IAM", "Key Management Service", "Secrets Manager"]) {
+    await expect(security.getByRole("link", { name })).toBeVisible();
+  }
+  await security.getByRole("link", { name: "Secrets Manager" }).click();
+  await expect(page).toHaveURL(/#\/secretsmanager$/);
+});
+
+test("the search finds resources in the region by name", async ({ console: page }) => {
+  await open(page, "/sqs/queues");
+  await page.getByRole("button", { name: "Create queue" }).click();
+  await modal(page).getByLabel("Name").fill("invoices-dlq");
+  await modal(page).getByRole("button", { name: "Create queue" }).click();
+  await expect(page.getByRole("link", { name: "invoices-dlq" })).toBeVisible();
+  await open(page, "/");
+  await page.getByRole("combobox", { name: "Search services" }).fill("invoices");
+  await page.getByRole("option", { name: /invoices-dlq.*Simple Queue Service queues/ }).click();
+  await expect(page).toHaveURL(/#\/sqs\/queues\/invoices-dlq$/);
+  await expect(page.getByRole("heading", { level: 1, name: "invoices-dlq" })).toBeVisible();
+});
+
+test("the console home counts resources by service", async ({ console: page }) => {
+  await open(page, "/");
+  await expect(page.getByTestId("resources-sqs")).toHaveText("0");
+  await open(page, "/sqs/queues");
+  await page.getByRole("button", { name: "Create queue" }).click();
+  await modal(page).getByLabel("Name").fill("one");
+  await modal(page).getByRole("button", { name: "Create queue" }).click();
+  await expect(page.getByRole("link", { name: "one", exact: true })).toBeVisible();
+  await open(page, "/");
+  await expect(page.getByTestId("resources-sqs")).toHaveText("1");
+});
+
+test("the top bar is light in light mode and dark in dark mode", async ({ console: page }) => {
+  const background = () =>
+    page.evaluate(() => {
+      // The first element in the bar that paints a background.
+      const el = [...document.querySelectorAll("#top-nav *")].find((e) => !/rgba\(0, 0, 0, 0\)|transparent/.test(getComputedStyle(e).backgroundColor))!;
+      const rgb = getComputedStyle(el).backgroundColor.match(/\d+/g)!.map(Number);
+      return rgb[0] + rgb[1] + rgb[2];
+    });
+  await open(page, "/");
+  expect(await background()).toBeGreaterThan(600);
+  await page.evaluate(() => localStorage.setItem("localaws.dark", "true"));
+  await page.reload();
+  await expect(page.getByRole("heading", { level: 1, name: "Console Home" })).toBeVisible();
+  expect(await background()).toBeLessThan(150);
 });
 
 test("a service's side navigation holds its own pages, and the home has none", async ({ console: page }) => {
   await open(page, "/");
-  await expect(page.getByRole("heading", { level: 1, name: "localaws console" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Console Home" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Console home" })).toHaveCount(0);
 
   await open(page, "/iam/users");
