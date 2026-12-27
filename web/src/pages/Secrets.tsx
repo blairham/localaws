@@ -9,19 +9,17 @@ import {
 import Button from "@cloudscape-design/components/button";
 import Checkbox from "@cloudscape-design/components/checkbox";
 import FormField from "@cloudscape-design/components/form-field";
-import Header from "@cloudscape-design/components/header";
 import Input from "@cloudscape-design/components/input";
 import Link from "@cloudscape-design/components/link";
 import Modal from "@cloudscape-design/components/modal";
 import SpaceBetween from "@cloudscape-design/components/space-between";
 import StatusIndicator from "@cloudscape-design/components/status-indicator";
-import Table from "@cloudscape-design/components/table";
-import TextFilter from "@cloudscape-design/components/text-filter";
 import Toggle from "@cloudscape-design/components/toggle";
 import { useState } from "react";
 
 import { formatTime, secrets } from "../aws";
-import { Empty, matches } from "../components";
+import { Empty } from "../components";
+import { ResourceTable } from "../ResourceTable";
 import { href, useBreadcrumbs, useConsole, useFollow, useLoad } from "../context";
 import { SecretValueEditor, emptyValue, valueString, type SecretValue } from "./secretValue";
 
@@ -160,85 +158,74 @@ export function Secrets() {
   useBreadcrumbs([{ text: "Secrets Manager", path: "/secretsmanager/secrets" }]);
   const { region, notify, fail } = useConsole();
   const follow = useFollow();
-  const [filter, setFilter] = useState("");
   const [showDeleted, setShowDeleted] = useState(false);
   const [selected, setSelected] = useState<SecretListEntry[]>([]);
   const [creating, setCreating] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const { data, loading, reload } = useLoad(() => listSecrets(region, showDeleted), [showDeleted]);
-  const items = (data ?? []).filter((s) => matches(filter, s.Name, s.Description));
   const one = selected.length === 1 ? selected[0] : undefined;
 
   return (
     <>
-      <Table
-        variant="full-page"
-        header={
-          <Header
-            variant="h1"
-            counter={`(${data?.length ?? 0})`}
-            description="Credentials, API keys and other secrets, with versions."
-            actions={
-              <SpaceBetween direction="horizontal" size="xs">
-                <Button iconName="refresh" ariaLabel="Refresh" onClick={reload} />
-                {one?.DeletedDate ? (
-                  <Button
-                    onClick={async () => {
-                      try {
-                        await secrets(region).send(new RestoreSecretCommand({ SecretId: one.Name }));
-                        notify("success", `Restored ${one.Name}.`);
-                        reload();
-                      } catch (e) {
-                        fail(e);
-                      }
-                    }}
-                  >
-                    Restore
-                  </Button>
-                ) : (
-                  <Button disabled={!one} onClick={() => setDeleting(true)}>
-                    Delete
-                  </Button>
-                )}
-                <Button variant="primary" onClick={() => setCreating(true)}>
-                  Store a new secret
-                </Button>
-              </SpaceBetween>
-            }
-          >
-            Secrets
-          </Header>
-        }
+      <ResourceTable
+        id="secretsmanager-secrets"
+        title="Secrets"
+        resourceName="secret"
+        description="Credentials, API keys and other secrets, with versions."
+        items={data}
         loading={loading}
-        loadingText="Loading secrets"
-        items={items}
-        trackBy="ARN"
+        trackBy={(s) => s.ARN!}
         selectionType="single"
         selectedItems={selected}
-        onSelectionChange={(e) => setSelected(e.detail.selectedItems)}
-        filter={
-          <SpaceBetween direction="horizontal" size="l" alignItems="center">
-            <TextFilter filteringText={filter} filteringPlaceholder="Filter secrets" onChange={(e) => setFilter(e.detail.filteringText)} />
-            <Toggle checked={showDeleted} onChange={(e) => setShowDeleted(e.detail.checked)}>
-              Show secrets scheduled for deletion
-            </Toggle>
-          </SpaceBetween>
+        onSelectionChange={setSelected}
+        onRefresh={reload}
+        actions={[
+          { id: "restore", text: "Restore", disabled: !one?.DeletedDate },
+          { id: "delete", text: "Delete", disabled: !one || !!one.DeletedDate },
+        ]}
+        onAction={async (id) => {
+          if (id === "delete") setDeleting(true);
+          if (id === "restore" && one) {
+            try {
+              await secrets(region).send(new RestoreSecretCommand({ SecretId: one.Name }));
+              notify("success", `Restored ${one.Name}.`);
+              reload();
+            } catch (e) {
+              fail(e);
+            }
+          }
+        }}
+        extraButtons={
+          <Toggle checked={showDeleted} onChange={(e) => setShowDeleted(e.detail.checked)}>
+            Show secrets scheduled for deletion
+          </Toggle>
         }
+        create={{ text: "Store a new secret", onClick: () => setCreating(true) }}
         empty={<Empty title="No secrets">Store a secret to see it here.</Empty>}
-        columnDefinitions={[
+        columns={[
           {
             id: "name",
             header: "Secret name",
+            value: (s) => s.Name,
             cell: (s) => (
               <Link href={href(secretPath(s.Name!))} onFollow={follow}>
                 {s.Name}
               </Link>
             ),
           },
-          { id: "description", header: "Description", cell: (s) => s.Description ?? "-" },
-          { id: "changed", header: "Last changed", cell: (s) => formatTime(s.LastChangedDate) },
-          { id: "accessed", header: "Last retrieved", cell: (s) => formatTime(s.LastAccessedDate) },
-          ...(showDeleted ? [{ id: "status", header: "Status", cell: (s: SecretListEntry) => <SecretStatus deleted={s.DeletedDate} /> }] : []),
+          { id: "description", header: "Description", value: (s) => s.Description, cell: (s) => s.Description ?? "-" },
+          { id: "changed", header: "Last changed", value: (s) => s.LastChangedDate?.getTime(), cell: (s) => formatTime(s.LastChangedDate) },
+          { id: "accessed", header: "Last retrieved", value: (s) => s.LastAccessedDate?.getTime(), cell: (s) => formatTime(s.LastAccessedDate) },
+          ...(showDeleted
+            ? [
+                {
+                  id: "status",
+                  header: "Status",
+                  value: (s: SecretListEntry) => (s.DeletedDate ? "Scheduled for deletion" : "Available"),
+                  cell: (s: SecretListEntry) => <SecretStatus deleted={s.DeletedDate} />,
+                },
+              ]
+            : []),
         ]}
       />
       <CreateSecretModal

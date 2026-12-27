@@ -24,12 +24,12 @@ import SegmentedControl from "@cloudscape-design/components/segmented-control";
 import SpaceBetween from "@cloudscape-design/components/space-between";
 import Table from "@cloudscape-design/components/table";
 import Tabs from "@cloudscape-design/components/tabs";
-import TextFilter from "@cloudscape-design/components/text-filter";
 import { useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 
 import { formatTime, iam, policyText } from "../aws";
-import { Code, ConfirmModal, Detail, Empty, FormModal, PolicyEditor, jsonError, matches } from "../components";
+import { Code, ConfirmModal, Detail, Empty, FormModal, PolicyEditor, jsonError } from "../components";
+import { ResourceTable } from "../ResourceTable";
 import { href, useBreadcrumbs, useConsole, useFollow, useLoad } from "../context";
 import { IAMNav, iamCrumb, listPolicies, policyPath, rolePath, userPath } from "./iamCommon";
 
@@ -63,7 +63,6 @@ export function IAMPolicies() {
   useBreadcrumbs([iamCrumb, { text: "Policies", path: "/iam/policies" }]);
   const { notify, fail } = useConsole();
   const follow = useFollow();
-  const [filter, setFilter] = useState("");
   const [scope, setScope] = useState<"Local" | "All">("Local");
   const [selected, setSelected] = useState<Policy[]>([]);
   const [creating, setCreating] = useState(false);
@@ -72,67 +71,60 @@ export function IAMPolicies() {
   const [doc, setDoc] = useState(starter);
   const [deleting, setDeleting] = useState(false);
   const { data, loading, reload } = useLoad(() => listPolicies(scope), [scope]);
-  const items = (data ?? []).filter((p) => matches(filter, p.PolicyName, p.Description)).sort((a, b) => a.PolicyName!.localeCompare(b.PolicyName!));
+  const items = data && [...data].sort((a, b) => a.PolicyName!.localeCompare(b.PolicyName!));
 
   return (
     <SpaceBetween size="m">
       <IAMNav />
-      <Table
-        variant="full-page"
-        header={
-          <Header
-            variant="h1"
-            counter={`(${data?.length ?? 0})`}
-            description="Managed policies: permissions documents you attach to users and roles."
-            actions={
-              <SpaceBetween direction="horizontal" size="xs">
-                <Button iconName="refresh" ariaLabel="Refresh" onClick={reload} />
-                <Button disabled={!selected.length || selected.some((p) => isAWS(p.Arn))} onClick={() => setDeleting(true)}>
-                  Delete
-                </Button>
-                <Button variant="primary" onClick={() => setCreating(true)}>
-                  Create policy
-                </Button>
-              </SpaceBetween>
-            }
-          >
-            Policies
-          </Header>
-        }
-        loading={loading}
+      <ResourceTable
+        id="iam-policies"
+        title="Policies"
+        resourceName="policy"
+        pluralName="policies"
+        description="Managed policies: permissions documents you attach to users and roles."
         items={items}
-        trackBy="Arn"
+        loading={loading}
+        trackBy={(p) => p.Arn!}
         selectionType="multi"
         selectedItems={selected}
-        onSelectionChange={(e) => setSelected(e.detail.selectedItems)}
-        filter={
-          <SpaceBetween direction="horizontal" size="l" alignItems="center">
-            <TextFilter filteringText={filter} filteringPlaceholder="Search policies" onChange={(e) => setFilter(e.detail.filteringText)} />
-            <SegmentedControl
-              selectedId={scope}
-              options={[
-                { id: "Local", text: "Customer managed" },
-                { id: "All", text: "All" },
-              ]}
-              onChange={(e) => setScope(e.detail.selectedId as "Local" | "All")}
-            />
-          </SpaceBetween>
+        onSelectionChange={setSelected}
+        onRefresh={reload}
+        actions={[
+          {
+            id: "delete",
+            text: "Delete",
+            disabled: !selected.length || selected.some((p) => isAWS(p.Arn)),
+            disabledReason: selected.some((p) => isAWS(p.Arn)) ? "AWS managed policies cannot be deleted." : undefined,
+          },
+        ]}
+        onAction={(id) => id === "delete" && setDeleting(true)}
+        extraButtons={
+          <SegmentedControl
+            selectedId={scope}
+            options={[
+              { id: "Local", text: "Customer managed" },
+              { id: "All", text: "All" },
+            ]}
+            onChange={(e) => setScope(e.detail.selectedId as "Local" | "All")}
+          />
         }
+        create={{ text: "Create policy", onClick: () => setCreating(true) }}
         empty={<Empty title="No policies">Create a policy to attach it to users and roles.</Empty>}
-        columnDefinitions={[
+        columns={[
           {
             id: "name",
             header: "Policy name",
+            value: (p) => p.PolicyName,
             cell: (p) => (
               <Link href={href(policyPath(p.Arn!))} onFollow={follow}>
                 {p.PolicyName}
               </Link>
             ),
           },
-          { id: "type", header: "Type", cell: (p) => (isAWS(p.Arn) ? "AWS managed" : "Customer managed") },
-          { id: "attached", header: "Attached entities", cell: (p) => p.AttachmentCount ?? 0 },
-          { id: "description", header: "Description", cell: (p) => p.Description || "-" },
-          { id: "updated", header: "Last updated", cell: (p) => formatTime(p.UpdateDate) },
+          { id: "type", header: "Type", value: (p) => (isAWS(p.Arn) ? "AWS managed" : "Customer managed"), cell: (p) => (isAWS(p.Arn) ? "AWS managed" : "Customer managed") },
+          { id: "attached", header: "Attached entities", value: (p) => p.AttachmentCount ?? 0, cell: (p) => p.AttachmentCount ?? 0 },
+          { id: "description", header: "Description", value: (p) => p.Description, cell: (p) => p.Description || "-" },
+          { id: "updated", header: "Last updated", value: (p) => p.UpdateDate?.getTime(), cell: (p) => formatTime(p.UpdateDate) },
         ]}
       />
       <FormModal

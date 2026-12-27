@@ -8,19 +8,17 @@ import {
 } from "@aws-sdk/client-ssm";
 import Button from "@cloudscape-design/components/button";
 import FormField from "@cloudscape-design/components/form-field";
-import Header from "@cloudscape-design/components/header";
 import Input from "@cloudscape-design/components/input";
 import Link from "@cloudscape-design/components/link";
 import Modal from "@cloudscape-design/components/modal";
 import RadioGroup from "@cloudscape-design/components/radio-group";
 import SpaceBetween from "@cloudscape-design/components/space-between";
-import Table from "@cloudscape-design/components/table";
-import TextFilter from "@cloudscape-design/components/text-filter";
 import Textarea from "@cloudscape-design/components/textarea";
 import { useState } from "react";
 
 import { formatTime, ssm } from "../aws";
-import { ConfirmModal, Empty, matches } from "../components";
+import { ConfirmModal, Empty } from "../components";
+import { ResourceTable } from "../ResourceTable";
 import { href, useBreadcrumbs, useConsole, useFollow, useLoad } from "../context";
 
 export const parameterPath = (name: string) => `/ssm/parameters/${encodeURIComponent(name)}`;
@@ -123,63 +121,45 @@ export function Parameters() {
   useBreadcrumbs([{ text: "Parameter Store", path: "/ssm/parameters" }]);
   const { region, notify, fail } = useConsole();
   const follow = useFollow();
-  const [filter, setFilter] = useState("");
   const [selected, setSelected] = useState<ParameterMetadata[]>([]);
   const [creating, setCreating] = useState<ParameterDraft | null>(null);
   const [deleting, setDeleting] = useState(false);
   const { data, loading, reload } = useLoad(() => listParameters(region), []);
-  const items = (data ?? []).filter((p) => matches(filter, p.Name, p.Description));
 
   return (
     <>
-      <Table
-        variant="full-page"
-        header={
-          <Header
-            variant="h1"
-            counter={`(${data?.length ?? 0})`}
-            description="Configuration values and secrets, by hierarchical name."
-            actions={
-              <SpaceBetween direction="horizontal" size="xs">
-                <Button iconName="refresh" ariaLabel="Refresh" onClick={reload} />
-                <Button disabled={!selected.length} onClick={() => setDeleting(true)}>
-                  Delete
-                </Button>
-                <Button variant="primary" onClick={() => setCreating({ name: "", description: "", type: "String", value: "" })}>
-                  Create parameter
-                </Button>
-              </SpaceBetween>
-            }
-          >
-            My parameters
-          </Header>
-        }
+      <ResourceTable
+        id="ssm-parameters"
+        title="My parameters"
+        resourceName="parameter"
+        description="Configuration values and secrets, by hierarchical name."
+        items={data}
         loading={loading}
-        loadingText="Loading parameters"
-        items={items}
-        trackBy="Name"
+        trackBy={(p) => p.Name!}
         selectionType="multi"
         selectedItems={selected}
-        onSelectionChange={(e) => setSelected(e.detail.selectedItems)}
-        filter={
-          <TextFilter filteringText={filter} filteringPlaceholder="Filter by name, path or description" onChange={(e) => setFilter(e.detail.filteringText)} />
-        }
+        onSelectionChange={setSelected}
+        onRefresh={reload}
+        actions={[{ id: "delete", text: "Delete", disabled: !selected.length }]}
+        onAction={(id) => id === "delete" && setDeleting(true)}
+        create={{ text: "Create parameter", onClick: () => setCreating({ name: "", description: "", type: "String", value: "" }) }}
         empty={<Empty title="No parameters">Create a parameter to see it here.</Empty>}
-        columnDefinitions={[
+        columns={[
           {
             id: "name",
             header: "Name",
+            value: (p) => p.Name,
             cell: (p) => (
               <Link href={href(parameterPath(p.Name!))} onFollow={follow}>
                 {p.Name}
               </Link>
             ),
           },
-          { id: "tier", header: "Tier", cell: (p) => p.Tier ?? "Standard" },
-          { id: "type", header: "Type", cell: (p) => p.Type },
-          { id: "version", header: "Version", cell: (p) => p.Version },
-          { id: "modified", header: "Last modified", cell: (p) => formatTime(p.LastModifiedDate) },
-          { id: "description", header: "Description", cell: (p) => p.Description ?? "-" },
+          { id: "tier", header: "Tier", value: (p) => p.Tier ?? "Standard", hidden: true, cell: (p) => p.Tier ?? "Standard" },
+          { id: "type", header: "Type", value: (p) => p.Type, cell: (p) => p.Type },
+          { id: "version", header: "Version", value: (p) => p.Version, cell: (p) => p.Version },
+          { id: "modified", header: "Last modified", value: (p) => p.LastModifiedDate?.getTime(), cell: (p) => formatTime(p.LastModifiedDate) },
+          { id: "description", header: "Description", value: (p) => p.Description, cell: (p) => p.Description ?? "-" },
         ]}
       />
       <ParameterModal

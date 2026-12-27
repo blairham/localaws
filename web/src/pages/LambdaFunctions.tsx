@@ -5,21 +5,17 @@ import {
   type FunctionConfiguration,
   type ListFunctionsCommandOutput,
 } from "@aws-sdk/client-lambda";
-import Button from "@cloudscape-design/components/button";
 import FormField from "@cloudscape-design/components/form-field";
-import Header from "@cloudscape-design/components/header";
 import Input from "@cloudscape-design/components/input";
 import Link from "@cloudscape-design/components/link";
 import Select from "@cloudscape-design/components/select";
-import SpaceBetween from "@cloudscape-design/components/space-between";
 import StatusIndicator from "@cloudscape-design/components/status-indicator";
-import Table from "@cloudscape-design/components/table";
-import TextFilter from "@cloudscape-design/components/text-filter";
 import Textarea from "@cloudscape-design/components/textarea";
 import { useEffect, useState } from "react";
 
 import { accountId, formatBytes, formatTime, lambda } from "../aws";
-import { ConfirmModal, Empty, FormModal, matches } from "../components";
+import { ConfirmModal, Empty, FormModal } from "../components";
+import { ResourceTable } from "../ResourceTable";
 import { href, useBreadcrumbs, useConsole, useFollow, useLoad } from "../context";
 import { zip } from "../zip";
 
@@ -192,63 +188,53 @@ export function LambdaFunctions() {
   useBreadcrumbs([{ text: "Lambda", path: "/lambda/functions" }]);
   const { region } = useConsole();
   const follow = useFollow();
-  const [filter, setFilter] = useState("");
   const [selected, setSelected] = useState<FunctionConfiguration[]>([]);
   const [creating, setCreating] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const { data, loading, reload } = useLoad(() => listFunctions(region), []);
   usePoll((data ?? []).some(busy), reload);
-  const items = (data ?? []).filter((f) => matches(filter, f.FunctionName, f.Runtime, f.Description));
   const one = selected.length === 1 ? selected[0] : undefined;
 
   return (
     <>
-      <Table
-        variant="full-page"
-        header={
-          <Header
-            variant="h1"
-            counter={`(${data?.length ?? 0})`}
-            description="Functions, run on demand in their runtime's environment."
-            actions={
-              <SpaceBetween direction="horizontal" size="xs">
-                <Button iconName="refresh" ariaLabel="Refresh" onClick={reload} />
-                <Button disabled={!one} onClick={() => setDeleting(true)}>
-                  Delete
-                </Button>
-                <Button variant="primary" onClick={() => setCreating(true)}>
-                  Create function
-                </Button>
-              </SpaceBetween>
-            }
-          >
-            Functions
-          </Header>
-        }
-        loading={loading && !data}
-        loadingText="Loading functions"
-        items={items}
-        trackBy="FunctionArn"
+      <ResourceTable
+        id="lambda-functions"
+        title="Functions"
+        resourceName="function"
+        description="Functions, run on demand in their runtime's environment."
+        items={data}
+        loading={loading}
+        trackBy={(f) => f.FunctionArn!}
         selectionType="single"
         selectedItems={selected}
-        onSelectionChange={(e) => setSelected(e.detail.selectedItems)}
-        filter={<TextFilter filteringText={filter} filteringPlaceholder="Filter functions" onChange={(e) => setFilter(e.detail.filteringText)} />}
+        onSelectionChange={setSelected}
+        onRefresh={reload}
+        actions={[{ id: "delete", text: "Delete", disabled: !one }]}
+        onAction={(id) => id === "delete" && setDeleting(true)}
+        create={{ text: "Create function", onClick: () => setCreating(true) }}
         empty={<Empty title="No functions">Create a function to see it here.</Empty>}
-        columnDefinitions={[
+        columns={[
           {
             id: "name",
             header: "Function name",
+            value: (f) => f.FunctionName,
             cell: (f) => (
               <Link href={href(functionPath(f.FunctionName!))} onFollow={follow}>
                 {f.FunctionName}
               </Link>
             ),
           },
-          { id: "state", header: "State", cell: (f) => <FunctionState f={f} /> },
-          { id: "runtime", header: "Runtime", cell: (f) => f.Runtime ?? "-" },
-          { id: "memory", header: "Memory", cell: (f) => `${f.MemorySize ?? "-"} MB` },
-          { id: "size", header: "Package size", cell: (f) => formatBytes(f.CodeSize) },
-          { id: "modified", header: "Last modified", cell: (f) => formatTime(f.LastModified ? Date.parse(f.LastModified) : undefined) },
+          { id: "state", header: "State", value: (f) => f.State, cell: (f) => <FunctionState f={f} /> },
+          { id: "runtime", header: "Runtime", value: (f) => f.Runtime, cell: (f) => f.Runtime ?? "-" },
+          { id: "memory", header: "Memory", value: (f) => f.MemorySize, hidden: true, cell: (f) => `${f.MemorySize ?? "-"} MB` },
+          { id: "size", header: "Package size", value: (f) => f.CodeSize, cell: (f) => formatBytes(f.CodeSize) },
+          {
+            id: "modified",
+            header: "Last modified",
+            value: (f) => (f.LastModified ? Date.parse(f.LastModified) : undefined),
+            cell: (f) => formatTime(f.LastModified ? Date.parse(f.LastModified) : undefined),
+          },
+          { id: "description", header: "Description", value: (f) => f.Description, hidden: true, cell: (f) => f.Description || "-" },
         ]}
       />
       <CreateFunctionModal

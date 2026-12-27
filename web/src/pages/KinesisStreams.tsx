@@ -5,20 +5,16 @@ import {
   type ListStreamsCommandOutput,
   type StreamSummary,
 } from "@aws-sdk/client-kinesis";
-import Button from "@cloudscape-design/components/button";
 import FormField from "@cloudscape-design/components/form-field";
-import Header from "@cloudscape-design/components/header";
 import Input from "@cloudscape-design/components/input";
 import Link from "@cloudscape-design/components/link";
 import RadioGroup from "@cloudscape-design/components/radio-group";
-import SpaceBetween from "@cloudscape-design/components/space-between";
 import StatusIndicator from "@cloudscape-design/components/status-indicator";
-import Table from "@cloudscape-design/components/table";
-import TextFilter from "@cloudscape-design/components/text-filter";
 import { useState } from "react";
 
 import { formatTime, kinesis } from "../aws";
-import { ConfirmModal, Empty, FormModal, matches } from "../components";
+import { ConfirmModal, Empty, FormModal } from "../components";
+import { ResourceTable } from "../ResourceTable";
 import { href, useBreadcrumbs, useConsole, useFollow, useLoad } from "../context";
 
 export const streamPath = (name: string) => `/kinesis/streams/${encodeURIComponent(name)}`;
@@ -97,60 +93,44 @@ export function KinesisStreams() {
   useBreadcrumbs([{ text: "Kinesis", path: "/kinesis/streams" }]);
   const { region, notify, fail } = useConsole();
   const follow = useFollow();
-  const [filter, setFilter] = useState("");
   const [selected, setSelected] = useState<StreamSummary[]>([]);
   const [creating, setCreating] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const { data, loading, reload } = useLoad(() => listStreams(region), []);
-  const items = (data ?? []).filter((s) => matches(filter, s.StreamName));
   const one = selected.length === 1 ? selected[0] : undefined;
 
   return (
     <>
-      <Table
-        variant="full-page"
-        header={
-          <Header
-            variant="h1"
-            counter={`(${data?.length ?? 0})`}
-            description="Data streams hold records in ordered shards for consumers to read."
-            actions={
-              <SpaceBetween direction="horizontal" size="xs">
-                <Button iconName="refresh" ariaLabel="Refresh" onClick={reload} />
-                <Button disabled={!one} onClick={() => setDeleting(true)}>
-                  Delete
-                </Button>
-                <Button variant="primary" onClick={() => setCreating(true)}>
-                  Create data stream
-                </Button>
-              </SpaceBetween>
-            }
-          >
-            Data streams
-          </Header>
-        }
-        loading={loading && !data}
-        loadingText="Loading data streams"
-        items={items}
-        trackBy="StreamARN"
+      <ResourceTable
+        id="kinesis-streams"
+        title="Data streams"
+        resourceName="data stream"
+        description="Data streams hold records in ordered shards for consumers to read."
+        items={data}
+        loading={loading}
+        trackBy={(s) => s.StreamARN!}
         selectionType="single"
         selectedItems={selected}
-        onSelectionChange={(e) => setSelected(e.detail.selectedItems)}
-        filter={<TextFilter filteringText={filter} filteringPlaceholder="Filter data streams" onChange={(e) => setFilter(e.detail.filteringText)} />}
+        onSelectionChange={setSelected}
+        onRefresh={reload}
+        actions={[{ id: "delete", text: "Delete", disabled: !one }]}
+        onAction={(id) => id === "delete" && setDeleting(true)}
+        create={{ text: "Create data stream", onClick: () => setCreating(true) }}
         empty={<Empty title="No data streams">Create a data stream to start putting records.</Empty>}
-        columnDefinitions={[
+        columns={[
           {
             id: "name",
             header: "Name",
+            value: (s) => s.StreamName,
             cell: (s) => (
               <Link href={href(streamPath(s.StreamName!))} onFollow={follow}>
                 {s.StreamName}
               </Link>
             ),
           },
-          { id: "status", header: "Status", cell: (s) => <StreamStatus status={s.StreamStatus} /> },
-          { id: "mode", header: "Capacity mode", cell: (s) => modeText(s.StreamModeDetails?.StreamMode) },
-          { id: "created", header: "Created", cell: (s) => formatTime(s.StreamCreationTimestamp) },
+          { id: "status", header: "Status", value: (s) => s.StreamStatus, cell: (s) => <StreamStatus status={s.StreamStatus} /> },
+          { id: "mode", header: "Capacity mode", value: (s) => modeText(s.StreamModeDetails?.StreamMode), cell: (s) => modeText(s.StreamModeDetails?.StreamMode) },
+          { id: "created", header: "Created", value: (s) => s.StreamCreationTimestamp?.getTime(), cell: (s) => formatTime(s.StreamCreationTimestamp) },
         ]}
       />
       <CreateStreamModal

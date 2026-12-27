@@ -26,13 +26,13 @@ import Select from "@cloudscape-design/components/select";
 import SpaceBetween from "@cloudscape-design/components/space-between";
 import StatusIndicator from "@cloudscape-design/components/status-indicator";
 import Table from "@cloudscape-design/components/table";
-import TextFilter from "@cloudscape-design/components/text-filter";
 import Textarea from "@cloudscape-design/components/textarea";
 import { useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 
 import { accountId, sns, sqs } from "../aws";
-import { ConfirmModal, Detail, Empty, FormModal, NameModal, matches } from "../components";
+import { ConfirmModal, Detail, Empty, FormModal, NameModal } from "../components";
+import { ResourceTable } from "../ResourceTable";
 import { href, useBreadcrumbs, useConsole, useFollow, useLoad } from "../context";
 import { queueName, queuePath } from "./SQSQueues";
 
@@ -66,59 +66,44 @@ export function SNSTopics() {
   useBreadcrumbs([{ text: "Simple Notification Service", path: "/sns/topics" }]);
   const { region, notify, fail } = useConsole();
   const follow = useFollow();
-  const [filter, setFilter] = useState("");
   const [selected, setSelected] = useState<string[]>([]);
   const [creating, setCreating] = useState(false);
   const [fifo, setFifo] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const { data, loading, reload } = useLoad(() => listTopics(region), []);
-  const topics = (data ?? []).filter((t) => matches(filter, t));
   const one = selected.length === 1 ? selected[0] : undefined;
 
   return (
     <>
-      <Table
-        variant="full-page"
-        header={
-          <Header
-            variant="h1"
-            counter={`(${data?.length ?? 0})`}
-            description="Topics fan messages out to queues and HTTP endpoints."
-            actions={
-              <SpaceBetween direction="horizontal" size="xs">
-                <Button iconName="refresh" ariaLabel="Refresh" onClick={reload} />
-                <Button disabled={!one} onClick={() => setDeleting(true)}>
-                  Delete
-                </Button>
-                <Button variant="primary" onClick={() => setCreating(true)}>
-                  Create topic
-                </Button>
-              </SpaceBetween>
-            }
-          >
-            Topics
-          </Header>
-        }
+      <ResourceTable
+        id="sns-topics"
+        title="Topics"
+        resourceName="topic"
+        description="Topics fan messages out to queues and HTTP endpoints."
+        items={data?.map((arn) => ({ arn }))}
         loading={loading}
-        items={topics.map((arn) => ({ arn }))}
-        trackBy="arn"
+        trackBy={(t) => t.arn}
         selectionType="single"
         selectedItems={selected.map((arn) => ({ arn }))}
-        onSelectionChange={(e) => setSelected(e.detail.selectedItems.map((i) => i.arn))}
-        filter={<TextFilter filteringText={filter} filteringPlaceholder="Search topics" onChange={(e) => setFilter(e.detail.filteringText)} />}
+        onSelectionChange={(items) => setSelected(items.map((i) => i.arn))}
+        onRefresh={reload}
+        actions={[{ id: "delete", text: "Delete", disabled: !one }]}
+        onAction={(id) => id === "delete" && setDeleting(true)}
+        create={{ text: "Create topic", onClick: () => setCreating(true) }}
         empty={<Empty title="No topics">Create a topic to publish messages to subscribers.</Empty>}
-        columnDefinitions={[
+        columns={[
           {
             id: "name",
             header: "Name",
+            value: (t) => topicName(t.arn),
             cell: (t) => (
               <Link href={href(topicPath(topicName(t.arn)))} onFollow={follow}>
                 {topicName(t.arn)}
               </Link>
             ),
           },
-          { id: "type", header: "Type", cell: (t) => (t.arn.endsWith(".fifo") ? "FIFO" : "Standard") },
-          { id: "arn", header: "ARN", cell: (t) => t.arn },
+          { id: "type", header: "Type", value: (t) => (t.arn.endsWith(".fifo") ? "FIFO" : "Standard"), cell: (t) => (t.arn.endsWith(".fifo") ? "FIFO" : "Standard") },
+          { id: "arn", header: "ARN", value: (t) => t.arn, cell: (t) => t.arn },
         ]}
       />
       <NameModal

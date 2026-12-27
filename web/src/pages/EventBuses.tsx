@@ -5,18 +5,14 @@ import {
   type EventBus,
   type ListEventBusesCommandOutput,
 } from "@aws-sdk/client-eventbridge";
-import Button from "@cloudscape-design/components/button";
 import FormField from "@cloudscape-design/components/form-field";
-import Header from "@cloudscape-design/components/header";
 import Input from "@cloudscape-design/components/input";
 import Link from "@cloudscape-design/components/link";
-import SpaceBetween from "@cloudscape-design/components/space-between";
-import Table from "@cloudscape-design/components/table";
-import TextFilter from "@cloudscape-design/components/text-filter";
 import { useState } from "react";
 
 import { events, formatTime } from "../aws";
-import { ConfirmModal, Empty, NameModal, matches } from "../components";
+import { ConfirmModal, Empty, NameModal } from "../components";
+import { ResourceTable } from "../ResourceTable";
 import { href, useBreadcrumbs, useConsole, useFollow, useLoad } from "../context";
 
 export const busPath = (bus: string) => `/events/buses/${encodeURIComponent(bus)}`;
@@ -38,61 +34,53 @@ export function EventBuses() {
   useBreadcrumbs([{ text: "EventBridge", path: "/events/buses" }]);
   const { region, notify, fail } = useConsole();
   const follow = useFollow();
-  const [filter, setFilter] = useState("");
   const [selected, setSelected] = useState<EventBus[]>([]);
   const [creating, setCreating] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [description, setDescription] = useState("");
   const { data, loading, reload } = useLoad(() => listBuses(region), []);
-  const items = (data ?? []).filter((b) => matches(filter, b.Name, b.Description));
   const one = selected.length === 1 ? selected[0] : undefined;
 
   return (
     <>
-      <Table
-        variant="full-page"
-        header={
-          <Header
-            variant="h1"
-            counter={`(${data?.length ?? 0})`}
-            description="Event buses receive events and route them to targets by their rules."
-            actions={
-              <SpaceBetween direction="horizontal" size="xs">
-                <Button iconName="refresh" ariaLabel="Refresh" onClick={reload} />
-                <Button disabled={!one || one.Name === "default"} onClick={() => setDeleting(true)}>
-                  Delete
-                </Button>
-                <Button variant="primary" onClick={() => setCreating(true)}>
-                  Create event bus
-                </Button>
-              </SpaceBetween>
-            }
-          >
-            Event buses
-          </Header>
-        }
-        loading={loading && !data}
-        loadingText="Loading event buses"
-        items={items}
-        trackBy="Arn"
+      <ResourceTable
+        id="events-buses"
+        title="Event buses"
+        resourceName="event bus"
+        pluralName="event buses"
+        description="Event buses receive events and route them to targets by their rules."
+        items={data}
+        loading={loading}
+        trackBy={(b) => b.Arn!}
         selectionType="single"
         selectedItems={selected}
-        onSelectionChange={(e) => setSelected(e.detail.selectedItems)}
-        filter={<TextFilter filteringText={filter} filteringPlaceholder="Filter event buses" onChange={(e) => setFilter(e.detail.filteringText)} />}
+        onSelectionChange={setSelected}
+        onRefresh={reload}
+        actions={[
+          {
+            id: "delete",
+            text: "Delete",
+            disabled: !one || one.Name === "default",
+            disabledReason: one?.Name === "default" ? "The default event bus cannot be deleted." : undefined,
+          },
+        ]}
+        onAction={(id) => id === "delete" && setDeleting(true)}
+        create={{ text: "Create event bus", onClick: () => setCreating(true) }}
         empty={<Empty title="No event buses" />}
-        columnDefinitions={[
+        columns={[
           {
             id: "name",
             header: "Name",
+            value: (b) => b.Name,
             cell: (b) => (
               <Link href={href(busPath(b.Name!))} onFollow={follow}>
                 {b.Name}
               </Link>
             ),
           },
-          { id: "description", header: "Description", cell: (b) => b.Description || "-" },
-          { id: "arn", header: "ARN", cell: (b) => b.Arn },
-          { id: "created", header: "Created", cell: (b) => formatTime(b.CreationTime) },
+          { id: "description", header: "Description", value: (b) => b.Description, cell: (b) => b.Description || "-" },
+          { id: "arn", header: "ARN", value: (b) => b.Arn, cell: (b) => b.Arn },
+          { id: "created", header: "Created", value: (b) => b.CreationTime?.getTime(), cell: (b) => formatTime(b.CreationTime) },
         ]}
       />
       <NameModal

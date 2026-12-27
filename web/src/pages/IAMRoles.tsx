@@ -19,14 +19,13 @@ import Input from "@cloudscape-design/components/input";
 import Link from "@cloudscape-design/components/link";
 import Select from "@cloudscape-design/components/select";
 import SpaceBetween from "@cloudscape-design/components/space-between";
-import Table from "@cloudscape-design/components/table";
 import Tabs from "@cloudscape-design/components/tabs";
-import TextFilter from "@cloudscape-design/components/text-filter";
 import { useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 
 import { accountId, formatTime, iam, policyText } from "../aws";
-import { Code, ConfirmModal, Detail, Empty, FormModal, PolicyEditor, jsonError, matches } from "../components";
+import { Code, ConfirmModal, Detail, Empty, FormModal, PolicyEditor, jsonError } from "../components";
+import { ResourceTable } from "../ResourceTable";
 import { href, useBreadcrumbs, useConsole, useFollow, useLoad } from "../context";
 import { IAMNav, Permissions, detachAll, iamCrumb, pages, rolePath } from "./iamCommon";
 
@@ -73,7 +72,6 @@ export function IAMRoles() {
   useBreadcrumbs([iamCrumb, { text: "Roles", path: "/iam/roles" }]);
   const { notify, fail } = useConsole();
   const follow = useFollow();
-  const [filter, setFilter] = useState("");
   const [selected, setSelected] = useState<Role[]>([]);
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
@@ -82,54 +80,42 @@ export function IAMRoles() {
   const [doc, setDoc] = useState(trustTemplates[0].doc);
   const [deleting, setDeleting] = useState(false);
   const { data, loading, reload } = useLoad(listRoles, []);
-  const roles = (data ?? []).filter((r) => matches(filter, r.RoleName, r.Arn)).sort((a, b) => a.RoleName!.localeCompare(b.RoleName!));
+  const roles = data && [...data].sort((a, b) => a.RoleName!.localeCompare(b.RoleName!));
 
   return (
     <SpaceBetween size="m">
       <IAMNav />
-      <Table
-        variant="full-page"
-        header={
-          <Header
-            variant="h1"
-            counter={`(${data?.length ?? 0})`}
-            description="Identities that services, workloads and other accounts assume."
-            actions={
-              <SpaceBetween direction="horizontal" size="xs">
-                <Button iconName="refresh" ariaLabel="Refresh" onClick={reload} />
-                <Button disabled={!selected.length} onClick={() => setDeleting(true)}>
-                  Delete
-                </Button>
-                <Button variant="primary" onClick={() => setCreating(true)}>
-                  Create role
-                </Button>
-              </SpaceBetween>
-            }
-          >
-            Roles
-          </Header>
-        }
-        loading={loading}
+      <ResourceTable
+        id="iam-roles"
+        title="Roles"
+        resourceName="role"
+        description="Identities that services, workloads and other accounts assume."
         items={roles}
-        trackBy="RoleName"
+        loading={loading}
+        trackBy={(r) => r.RoleName!}
         selectionType="multi"
         selectedItems={selected}
-        onSelectionChange={(e) => setSelected(e.detail.selectedItems)}
-        filter={<TextFilter filteringText={filter} filteringPlaceholder="Search roles" onChange={(e) => setFilter(e.detail.filteringText)} />}
+        onSelectionChange={setSelected}
+        onRefresh={reload}
+        actions={[{ id: "delete", text: "Delete", disabled: !selected.length }]}
+        onAction={(id) => id === "delete" && setDeleting(true)}
+        create={{ text: "Create role", onClick: () => setCreating(true) }}
         empty={<Empty title="No roles" />}
-        columnDefinitions={[
+        columns={[
           {
             id: "name",
             header: "Role name",
+            value: (r) => r.RoleName,
             cell: (r) => (
               <Link href={href(rolePath(r.RoleName!))} onFollow={follow}>
                 {r.RoleName}
               </Link>
             ),
           },
-          { id: "trusted", header: "Trusted entities", cell: (r) => trustedBy(r.AssumeRolePolicyDocument) },
-          { id: "description", header: "Description", cell: (r) => r.Description || "-" },
-          { id: "created", header: "Created", cell: (r) => formatTime(r.CreateDate) },
+          { id: "trusted", header: "Trusted entities", value: (r) => trustedBy(r.AssumeRolePolicyDocument), cell: (r) => trustedBy(r.AssumeRolePolicyDocument) },
+          { id: "description", header: "Description", value: (r) => r.Description, cell: (r) => r.Description || "-" },
+          { id: "created", header: "Created", value: (r) => r.CreateDate?.getTime(), cell: (r) => formatTime(r.CreateDate) },
+          { id: "arn", header: "ARN", value: (r) => r.Arn, hidden: true, cell: (r) => r.Arn },
         ]}
       />
       <FormModal

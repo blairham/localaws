@@ -1,21 +1,16 @@
 import { CreateBucketCommand, DeleteBucketCommand, ListBucketsCommand, type Bucket } from "@aws-sdk/client-s3";
-import Button from "@cloudscape-design/components/button";
-import Header from "@cloudscape-design/components/header";
 import Link from "@cloudscape-design/components/link";
-import SpaceBetween from "@cloudscape-design/components/space-between";
-import Table from "@cloudscape-design/components/table";
-import TextFilter from "@cloudscape-design/components/text-filter";
 import { useState } from "react";
 
 import { formatTime, s3 } from "../aws";
-import { ConfirmModal, Empty, NameModal, matches } from "../components";
+import { ConfirmModal, Empty, NameModal } from "../components";
+import { ResourceTable } from "../ResourceTable";
 import { href, useBreadcrumbs, useConsole, useFollow, useLoad } from "../context";
 
 export function S3Buckets() {
   useBreadcrumbs([{ text: "S3", path: "/s3/buckets" }]);
   const { region, notify, fail } = useConsole();
   const follow = useFollow();
-  const [filter, setFilter] = useState("");
   const [selected, setSelected] = useState<Bucket[]>([]);
   const [creating, setCreating] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -23,56 +18,38 @@ export function S3Buckets() {
     async () => (await s3(region).send(new ListBucketsCommand({}))).Buckets ?? [],
     [],
   );
-  const buckets = (data ?? []).filter((b) => matches(filter, b.Name));
 
   return (
     <>
-      <Table
-        variant="full-page"
-        header={
-          <Header
-            variant="h1"
-            counter={`(${data?.length ?? 0})`}
-            description="Buckets are the containers for objects stored in S3."
-            actions={
-              <SpaceBetween direction="horizontal" size="xs">
-                <Button iconName="refresh" ariaLabel="Refresh" onClick={reload} />
-                <Button disabled={selected.length !== 1} onClick={() => setDeleting(true)}>
-                  Delete
-                </Button>
-                <Button variant="primary" onClick={() => setCreating(true)}>
-                  Create bucket
-                </Button>
-              </SpaceBetween>
-            }
-          >
-            Buckets
-          </Header>
-        }
+      <ResourceTable
+        id="s3-buckets"
+        title="Buckets"
+        resourceName="bucket"
+        description="Buckets are the containers for objects stored in S3."
+        items={data}
         loading={loading}
-        loadingText="Loading buckets"
-        items={buckets}
-        trackBy="Name"
+        trackBy={(b) => b.Name!}
         selectionType="single"
         selectedItems={selected}
-        onSelectionChange={(e) => setSelected(e.detail.selectedItems)}
-        filter={
-          <TextFilter filteringText={filter} filteringPlaceholder="Find buckets by name" onChange={(e) => setFilter(e.detail.filteringText)} />
-        }
+        onSelectionChange={setSelected}
+        onRefresh={reload}
+        actions={[{ id: "delete", text: "Delete", disabled: selected.length !== 1 }]}
+        onAction={(id) => id === "delete" && setDeleting(true)}
+        create={{ text: "Create bucket", onClick: () => setCreating(true) }}
         empty={<Empty title="No buckets">Create a bucket to store objects.</Empty>}
-        columnDefinitions={[
+        columns={[
           {
             id: "name",
             header: "Name",
+            value: (b) => b.Name,
             cell: (b) => (
               <Link href={href(`/s3/buckets/${encodeURIComponent(b.Name!)}`)} onFollow={follow}>
                 {b.Name}
               </Link>
             ),
-            sortingField: "Name",
           },
-          { id: "region", header: "Region", cell: () => region },
-          { id: "created", header: "Creation date", cell: (b) => formatTime(b.CreationDate) },
+          { id: "region", header: "Region", value: () => region, cell: () => region },
+          { id: "created", header: "Creation date", value: (b) => b.CreationDate?.getTime(), cell: (b) => formatTime(b.CreationDate) },
         ]}
       />
       <NameModal

@@ -6,18 +6,14 @@ import {
   type DescribeLogGroupsCommandOutput,
   type LogGroup,
 } from "@aws-sdk/client-cloudwatch-logs";
-import Button from "@cloudscape-design/components/button";
 import FormField from "@cloudscape-design/components/form-field";
-import Header from "@cloudscape-design/components/header";
 import Link from "@cloudscape-design/components/link";
 import Select, { type SelectProps } from "@cloudscape-design/components/select";
-import SpaceBetween from "@cloudscape-design/components/space-between";
-import Table from "@cloudscape-design/components/table";
-import TextFilter from "@cloudscape-design/components/text-filter";
 import { useState } from "react";
 
 import { formatBytes, formatTime, logs } from "../aws";
-import { ConfirmModal, Empty, NameModal, matches } from "../components";
+import { ConfirmModal, Empty, NameModal } from "../components";
+import { ResourceTable } from "../ResourceTable";
 import { href, useBreadcrumbs, useConsole, useFollow, useLoad } from "../context";
 
 const retentionDays = [1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1096, 1827, 2192, 2557, 2922, 3288, 3653];
@@ -46,64 +42,51 @@ export function LogGroups() {
   useBreadcrumbs([{ text: "CloudWatch Logs", path: "/logs/groups" }]);
   const { region, notify, fail } = useConsole();
   const follow = useFollow();
-  const [filter, setFilter] = useState("");
   const [selected, setSelected] = useState<LogGroup[]>([]);
   const [creating, setCreating] = useState(false);
   const [retention, setRetention] = useState<SelectProps.Option>(neverExpire);
   const [deleting, setDeleting] = useState(false);
   const { data, loading, reload } = useLoad(() => listGroups(region), []);
-  const groups = (data ?? []).filter((g) => matches(filter, g.logGroupName));
 
   return (
     <>
-      <Table
-        variant="full-page"
-        header={
-          <Header
-            variant="h1"
-            counter={`(${data?.length ?? 0})`}
-            description="Log groups hold the log streams that applications and services write to."
-            actions={
-              <SpaceBetween direction="horizontal" size="xs">
-                <Button iconName="refresh" ariaLabel="Refresh" onClick={reload} />
-                <Button disabled={selected.length === 0} onClick={() => setDeleting(true)}>
-                  Delete
-                </Button>
-                <Button variant="primary" onClick={() => setCreating(true)}>
-                  Create log group
-                </Button>
-              </SpaceBetween>
-            }
-          >
-            Log groups
-          </Header>
-        }
+      <ResourceTable
+        id="logs-groups"
+        title="Log groups"
+        resourceName="log group"
+        description="Log groups hold the log streams that applications and services write to."
+        items={data}
         loading={loading}
-        loadingText="Loading log groups"
-        items={groups}
-        trackBy="logGroupName"
+        trackBy={(g) => g.logGroupName!}
         selectionType="multi"
         selectedItems={selected}
-        onSelectionChange={(e) => setSelected(e.detail.selectedItems)}
-        filter={
-          <TextFilter filteringText={filter} filteringPlaceholder="Find log groups" onChange={(e) => setFilter(e.detail.filteringText)} />
-        }
+        onSelectionChange={setSelected}
+        onRefresh={reload}
+        actions={[{ id: "delete", text: "Delete", disabled: selected.length === 0 }]}
+        onAction={(id) => id === "delete" && setDeleting(true)}
+        create={{ text: "Create log group", onClick: () => setCreating(true) }}
         empty={<Empty title="No log groups">Create a log group, or point an application at localaws.</Empty>}
-        columnDefinitions={[
+        columns={[
           {
             id: "name",
             header: "Log group",
+            value: (g) => g.logGroupName,
             cell: (g) => (
               <Link href={href(groupPath(g.logGroupName!))} onFollow={follow}>
                 {g.logGroupName}
               </Link>
             ),
           },
-          { id: "class", header: "Log class", cell: (g) => (g.logGroupClass === "INFREQUENT_ACCESS" ? "Infrequent Access" : "Standard") },
-          { id: "retention", header: "Retention", cell: (g) => retentionText(g.retentionInDays) },
-          { id: "filters", header: "Metric filters", cell: (g) => g.metricFilterCount ?? 0 },
-          { id: "stored", header: "Stored bytes", cell: (g) => formatBytes(g.storedBytes) },
-          { id: "created", header: "Creation time", cell: (g) => formatTime(g.creationTime) },
+          {
+            id: "class",
+            header: "Log class",
+            value: (g) => (g.logGroupClass === "INFREQUENT_ACCESS" ? "Infrequent Access" : "Standard"),
+            cell: (g) => (g.logGroupClass === "INFREQUENT_ACCESS" ? "Infrequent Access" : "Standard"),
+          },
+          { id: "retention", header: "Retention", value: (g) => g.retentionInDays ?? 0, cell: (g) => retentionText(g.retentionInDays) },
+          { id: "filters", header: "Metric filters", value: (g) => g.metricFilterCount ?? 0, hidden: true, cell: (g) => g.metricFilterCount ?? 0 },
+          { id: "stored", header: "Stored bytes", value: (g) => g.storedBytes ?? 0, cell: (g) => formatBytes(g.storedBytes) },
+          { id: "created", header: "Creation time", value: (g) => g.creationTime, cell: (g) => formatTime(g.creationTime) },
         ]}
       />
       <NameModal
