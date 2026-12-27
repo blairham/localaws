@@ -14,6 +14,8 @@ import { DynamoDBTables } from "./pages/DynamoDBTables";
 import { EventBuses } from "./pages/EventBuses";
 import { EventBusPage } from "./pages/EventBus";
 import { EventRule } from "./pages/EventRule";
+import { KinesisStream } from "./pages/KinesisStream";
+import { KinesisStreams } from "./pages/KinesisStreams";
 import { IAMPolicies, IAMPolicy } from "./pages/IAMPolicies";
 import { IAMRole, IAMRoles } from "./pages/IAMRoles";
 import { IAMUser, IAMUsers } from "./pages/IAMUsers";
@@ -40,6 +42,7 @@ import { SQSQueues } from "./pages/SQSQueues";
 export const consolePages: Record<string, { title: string; path: string }> = {
   dynamodb: { title: "DynamoDB", path: "/dynamodb/tables" },
   events: { title: "EventBridge", path: "/events/buses" },
+  kinesis: { title: "Kinesis", path: "/kinesis/streams" },
   iam: { title: "IAM", path: "/iam/users" },
   kms: { title: "Key Management Service", path: "/kms/keys" },
   lambda: { title: "Lambda", path: "/lambda/functions" },
@@ -153,6 +156,8 @@ export function App() {
             <Route path="/events/buses" element={<EventBuses />} />
             <Route path="/events/buses/:bus" element={<EventBusPage />} />
             <Route path="/events/buses/:bus/rules/:rule" element={<EventRule />} />
+            <Route path="/kinesis/streams" element={<KinesisStreams />} />
+            <Route path="/kinesis/streams/:stream" element={<KinesisStream />} />
             <Route path="*" element={<NotFound />} />
           </Routes>
         }

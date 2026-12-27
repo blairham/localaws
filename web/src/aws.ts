@@ -1,6 +1,7 @@
 import { CloudWatchLogsClient } from "@aws-sdk/client-cloudwatch-logs";
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { EventBridgeClient } from "@aws-sdk/client-eventbridge";
+import { KinesisClient } from "@aws-sdk/client-kinesis";
 import { IAMClient } from "@aws-sdk/client-iam";
 import { KMSClient } from "@aws-sdk/client-kms";
 import { LambdaClient } from "@aws-sdk/client-lambda";
@@ -144,3 +145,6 @@ export const lambda = (region: string) => client("lambda", region, () => new Lam
 
 export const events = (region: string) =>
   client("events", region, () => new EventBridgeClient({ region, endpoint, credentials }));
+
+export const kinesis = (region: string) =>
+  client("kinesis", region, () => new KinesisClient({ region, endpoint, credentials }));
