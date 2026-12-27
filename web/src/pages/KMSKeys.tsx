@@ -39,13 +39,13 @@ import SpaceBetween from "@cloudscape-design/components/space-between";
 import StatusIndicator from "@cloudscape-design/components/status-indicator";
 import Table from "@cloudscape-design/components/table";
 import Tabs from "@cloudscape-design/components/tabs";
-import TextFilter from "@cloudscape-design/components/text-filter";
 import Toggle from "@cloudscape-design/components/toggle";
 import { useState } from "react";
 import { useParams } from "react-router-dom";
 
 import { formatTime, kms, policyText } from "../aws";
-import { Code, Detail, Empty, FormModal, PolicyEditor, jsonError, matches } from "../components";
+import { Code, Detail, Empty, FormModal, PolicyEditor, jsonError } from "../components";
+import { ResourceTable } from "../ResourceTable";
 import { href, useBreadcrumbs, useConsole, useFollow, useLoad } from "../context";
 
 export const keyPath = (id: string) => `/kms/keys/${encodeURIComponent(id)}`;
@@ -238,7 +238,6 @@ export function KMSKeys() {
   useBreadcrumbs([{ text: "Key Management Service", path: "/kms/keys" }]);
   const { region } = useConsole();
   const follow = useFollow();
-  const [filter, setFilter] = useState("");
   const [manager, setManager] = useState<"CUSTOMER" | "AWS">("CUSTOMER");
   const [selected, setSelected] = useState<Key[]>([]);
   const [creating, setCreating] = useState(false);
@@ -247,70 +246,61 @@ export function KMSKeys() {
     setSelected([]);
     reload();
   });
-  const keys = (data ?? [])
-    .filter((k) => (k.meta.KeyManager ?? "CUSTOMER") === manager)
-    .filter((k) => matches(filter, k.meta.KeyId, k.meta.Description, ...k.aliases));
+  const keys = data?.filter((k) => (k.meta.KeyManager ?? "CUSTOMER") === manager);
   const one = selected.length === 1 ? selected[0] : undefined;
 
   return (
     <>
-      <Table
-        variant="full-page"
-        header={
-          <Header
-            variant="h1"
-            counter={`(${keys.length})`}
-            description="Keys that encrypt, sign and generate MACs. localaws does the cryptography for real."
-            actions={
-              <SpaceBetween direction="horizontal" size="xs">
-                <Button iconName="refresh" ariaLabel="Refresh" onClick={reload} />
-                <ButtonDropdown items={actions.items(one?.meta)} disabled={!one || manager === "AWS"} onItemClick={(e) => actions.onItem(e.detail.id, one!.meta)}>
-                  Key actions
-                </ButtonDropdown>
-                <Button variant="primary" onClick={() => setCreating(true)}>
-                  Create key
-                </Button>
-              </SpaceBetween>
-            }
-          >
-            {manager === "CUSTOMER" ? "Customer managed keys" : "AWS managed keys"}
-          </Header>
-        }
-        loading={loading}
+      <ResourceTable
+        id="kms-keys"
+        title={manager === "CUSTOMER" ? "Customer managed keys" : "AWS managed keys"}
+        resourceName="key"
+        description="Keys that encrypt, sign and generate MACs. localaws does the cryptography for real."
         items={keys}
+        loading={loading}
         trackBy={(k) => k.meta.KeyId!}
         selectionType="single"
         selectedItems={selected}
-        onSelectionChange={(e) => setSelected(e.detail.selectedItems)}
-        filter={
-          <SpaceBetween direction="horizontal" size="l" alignItems="center">
-            <TextFilter filteringText={filter} filteringPlaceholder="Filter keys" onChange={(e) => setFilter(e.detail.filteringText)} />
-            <SegmentedControl
-              selectedId={manager}
-              options={[
-                { id: "CUSTOMER", text: "Customer managed" },
-                { id: "AWS", text: "AWS managed" },
-              ]}
-              onChange={(e) => setManager(e.detail.selectedId as "CUSTOMER" | "AWS")}
-            />
-          </SpaceBetween>
+        onSelectionChange={setSelected}
+        onRefresh={reload}
+        actions={actions.items(one?.meta).map((a) => ({ ...a, disabled: a.disabled || manager === "AWS" }))}
+        onAction={(id) => one && actions.onItem(id, one.meta)}
+        extraButtons={
+          <SegmentedControl
+            selectedId={manager}
+            options={[
+              { id: "CUSTOMER", text: "Customer managed" },
+              { id: "AWS", text: "AWS managed" },
+            ]}
+            onChange={(e) => {
+              setManager(e.detail.selectedId as "CUSTOMER" | "AWS");
+              setSelected([]);
+            }}
+          />
         }
+        create={{ text: "Create key", onClick: () => setCreating(true) }}
         empty={<Empty title="No keys">{manager === "CUSTOMER" ? "Create a key to encrypt or sign with it." : "None yet."}</Empty>}
-        columnDefinitions={[
-          { id: "alias", header: "Aliases", cell: (k) => k.aliases.join(", ") || "-" },
+        columns={[
+          { id: "alias", header: "Aliases", value: (k) => k.aliases.join(", "), cell: (k) => k.aliases.join(", ") || "-" },
           {
             id: "id",
             header: "Key ID",
+            value: (k) => k.meta.KeyId,
             cell: (k) => (
               <Link href={href(keyPath(k.meta.KeyId!))} onFollow={follow}>
                 {k.meta.KeyId}
               </Link>
             ),
           },
-          { id: "status", header: "Status", cell: (k) => <KeyState state={k.meta.KeyState} /> },
-          { id: "spec", header: "Key spec", cell: (k) => k.meta.KeySpec },
-          { id: "usage", header: "Key usage", cell: (k) => usageLabel[k.meta.KeyUsage ?? ""] ?? k.meta.KeyUsage },
-          { id: "description", header: "Description", cell: (k) => k.meta.Description || "-" },
+          { id: "status", header: "Status", value: (k) => k.meta.KeyState, cell: (k) => <KeyState state={k.meta.KeyState} /> },
+          { id: "spec", header: "Key spec", value: (k) => k.meta.KeySpec, cell: (k) => k.meta.KeySpec },
+          {
+            id: "usage",
+            header: "Key usage",
+            value: (k) => usageLabel[k.meta.KeyUsage ?? ""] ?? k.meta.KeyUsage,
+            cell: (k) => usageLabel[k.meta.KeyUsage ?? ""] ?? k.meta.KeyUsage,
+          },
+          { id: "description", header: "Description", value: (k) => k.meta.Description, hidden: true, cell: (k) => k.meta.Description || "-" },
         ]}
       />
       <CreateKeyModal

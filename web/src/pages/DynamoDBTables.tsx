@@ -13,19 +13,17 @@ import Button from "@cloudscape-design/components/button";
 import Form from "@cloudscape-design/components/form";
 import FormField from "@cloudscape-design/components/form-field";
 import Grid from "@cloudscape-design/components/grid";
-import Header from "@cloudscape-design/components/header";
 import Input from "@cloudscape-design/components/input";
 import Link from "@cloudscape-design/components/link";
 import Modal from "@cloudscape-design/components/modal";
 import Select from "@cloudscape-design/components/select";
 import SpaceBetween from "@cloudscape-design/components/space-between";
 import StatusIndicator from "@cloudscape-design/components/status-indicator";
-import Table from "@cloudscape-design/components/table";
-import TextFilter from "@cloudscape-design/components/text-filter";
 import { useState } from "react";
 
 import { dynamodb, formatBytes } from "../aws";
-import { ConfirmModal, Empty, matches } from "../components";
+import { ConfirmModal, Empty } from "../components";
+import { ResourceTable } from "../ResourceTable";
 import { href, useBreadcrumbs, useConsole, useFollow, useLoad } from "../context";
 
 export const tablePath = (name: string) => `/dynamodb/tables/${encodeURIComponent(name)}`;
@@ -154,65 +152,54 @@ export function DynamoDBTables() {
   useBreadcrumbs([{ text: "Amazon DynamoDB", path: "/dynamodb/tables" }]);
   const { region, notify, fail } = useConsole();
   const follow = useFollow();
-  const [filter, setFilter] = useState("");
   const [selected, setSelected] = useState<TableDescription[]>([]);
   const [creating, setCreating] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const { data, loading, reload } = useLoad(() => listTables(region), []);
-  const tables = (data ?? []).filter((t) => matches(filter, t.TableName)).sort((a, b) => a.TableName!.localeCompare(b.TableName!));
+  const tables = data && [...data].sort((a, b) => a.TableName!.localeCompare(b.TableName!));
   const one = selected.length === 1 ? selected[0] : undefined;
 
   return (
     <>
-      <Table
-        variant="full-page"
-        header={
-          <Header
-            variant="h1"
-            counter={`(${data?.length ?? 0})`}
-            description="Key-value and document tables."
-            actions={
-              <SpaceBetween direction="horizontal" size="xs">
-                <Button iconName="refresh" ariaLabel="Refresh" onClick={reload} />
-                <Button disabled={!one} onClick={() => setDeleting(true)}>
-                  Delete
-                </Button>
-                <Button variant="primary" onClick={() => setCreating(true)}>
-                  Create table
-                </Button>
-              </SpaceBetween>
-            }
-          >
-            Tables
-          </Header>
-        }
-        loading={loading}
-        loadingText="Loading tables"
+      <ResourceTable
+        id="dynamodb-tables"
+        title="Tables"
+        resourceName="table"
+        description="Key-value and document tables."
         items={tables}
-        trackBy="TableName"
+        loading={loading}
+        trackBy={(t) => t.TableName!}
         selectionType="single"
         selectedItems={selected}
-        onSelectionChange={(e) => setSelected(e.detail.selectedItems)}
-        filter={
-          <TextFilter filteringText={filter} filteringPlaceholder="Find tables by name" onChange={(e) => setFilter(e.detail.filteringText)} />
-        }
+        onSelectionChange={setSelected}
+        onRefresh={reload}
+        actions={[{ id: "delete", text: "Delete", disabled: !one }]}
+        onAction={(id) => id === "delete" && setDeleting(true)}
+        create={{ text: "Create table", onClick: () => setCreating(true) }}
         empty={<Empty title="No tables">Create a table to store items.</Empty>}
-        columnDefinitions={[
+        columns={[
           {
             id: "name",
             header: "Name",
+            value: (t) => t.TableName,
             cell: (t) => (
               <Link href={href(tablePath(t.TableName!))} onFollow={follow}>
                 {t.TableName}
               </Link>
             ),
           },
-          { id: "status", header: "Status", cell: (t) => <TableStatus status={t.TableStatus} /> },
-          { id: "pk", header: "Partition key", cell: (t) => keyText(keyOf(t, "HASH")) },
-          { id: "sk", header: "Sort key", cell: (t) => keyText(keyOf(t, "RANGE")) },
-          { id: "indexes", header: "Indexes", cell: (t) => (t.GlobalSecondaryIndexes?.length ?? 0) + (t.LocalSecondaryIndexes?.length ?? 0) },
-          { id: "items", header: "Item count", cell: (t) => t.ItemCount ?? 0 },
-          { id: "size", header: "Size", cell: (t) => formatBytes(t.TableSizeBytes) },
+          { id: "status", header: "Status", value: (t) => t.TableStatus, cell: (t) => <TableStatus status={t.TableStatus} /> },
+          { id: "pk", header: "Partition key", value: (t) => keyText(keyOf(t, "HASH")), cell: (t) => keyText(keyOf(t, "HASH")) },
+          { id: "sk", header: "Sort key", value: (t) => keyText(keyOf(t, "RANGE")), cell: (t) => keyText(keyOf(t, "RANGE")) },
+          {
+            id: "indexes",
+            header: "Indexes",
+            value: (t) => (t.GlobalSecondaryIndexes?.length ?? 0) + (t.LocalSecondaryIndexes?.length ?? 0),
+            hidden: true,
+            cell: (t) => (t.GlobalSecondaryIndexes?.length ?? 0) + (t.LocalSecondaryIndexes?.length ?? 0),
+          },
+          { id: "items", header: "Item count", value: (t) => t.ItemCount ?? 0, cell: (t) => t.ItemCount ?? 0 },
+          { id: "size", header: "Size", value: (t) => t.TableSizeBytes ?? 0, hidden: true, cell: (t) => formatBytes(t.TableSizeBytes) },
         ]}
       />
       <CreateTableModal

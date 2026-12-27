@@ -26,12 +26,12 @@ import SpaceBetween from "@cloudscape-design/components/space-between";
 import StatusIndicator from "@cloudscape-design/components/status-indicator";
 import Table from "@cloudscape-design/components/table";
 import Tabs from "@cloudscape-design/components/tabs";
-import TextFilter from "@cloudscape-design/components/text-filter";
 import { useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 
 import { formatTime, iam } from "../aws";
-import { ConfirmModal, Detail, Empty, FormModal, matches } from "../components";
+import { ConfirmModal, Detail, Empty, FormModal } from "../components";
+import { ResourceTable } from "../ResourceTable";
 import { href, useBreadcrumbs, useConsole, useFollow, useLoad } from "../context";
 import { IAMNav, Permissions, detachAll, iamCrumb, pages, userPath } from "./iamCommon";
 
@@ -58,61 +58,47 @@ export function IAMUsers() {
   useBreadcrumbs([iamCrumb, { text: "Users", path: "/iam/users" }]);
   const { notify, fail } = useConsole();
   const follow = useFollow();
-  const [filter, setFilter] = useState("");
   const [selected, setSelected] = useState<User[]>([]);
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
   const [path, setPath] = useState("/");
   const [deleting, setDeleting] = useState(false);
   const { data, loading, reload } = useLoad(listUsers, []);
-  const users = (data ?? []).filter((u) => matches(filter, u.UserName, u.Arn)).sort((a, b) => a.UserName!.localeCompare(b.UserName!));
+  const users = data && [...data].sort((a, b) => a.UserName!.localeCompare(b.UserName!));
 
   return (
     <SpaceBetween size="m">
       <IAMNav />
-      <Table
-        variant="full-page"
-        header={
-          <Header
-            variant="h1"
-            counter={`(${data?.length ?? 0})`}
-            description="Identities for people and workloads. localaws records IAM but never enforces it."
-            actions={
-              <SpaceBetween direction="horizontal" size="xs">
-                <Button iconName="refresh" ariaLabel="Refresh" onClick={reload} />
-                <Button disabled={!selected.length} onClick={() => setDeleting(true)}>
-                  Delete
-                </Button>
-                <Button variant="primary" onClick={() => setCreating(true)}>
-                  Create user
-                </Button>
-              </SpaceBetween>
-            }
-          >
-            Users
-          </Header>
-        }
-        loading={loading}
+      <ResourceTable
+        id="iam-users"
+        title="Users"
+        resourceName="user"
+        description="Identities for people and workloads. localaws records IAM but never enforces it."
         items={users}
-        trackBy="UserName"
+        loading={loading}
+        trackBy={(u) => u.UserName!}
         selectionType="multi"
         selectedItems={selected}
-        onSelectionChange={(e) => setSelected(e.detail.selectedItems)}
-        filter={<TextFilter filteringText={filter} filteringPlaceholder="Search users" onChange={(e) => setFilter(e.detail.filteringText)} />}
+        onSelectionChange={setSelected}
+        onRefresh={reload}
+        actions={[{ id: "delete", text: "Delete", disabled: !selected.length }]}
+        onAction={(id) => id === "delete" && setDeleting(true)}
+        create={{ text: "Create user", onClick: () => setCreating(true) }}
         empty={<Empty title="No users" />}
-        columnDefinitions={[
+        columns={[
           {
             id: "name",
             header: "User name",
+            value: (u) => u.UserName,
             cell: (u) => (
               <Link href={href(userPath(u.UserName!))} onFollow={follow}>
                 {u.UserName}
               </Link>
             ),
           },
-          { id: "path", header: "Path", cell: (u) => u.Path },
-          { id: "created", header: "Created", cell: (u) => formatTime(u.CreateDate) },
-          { id: "arn", header: "ARN", cell: (u) => u.Arn },
+          { id: "path", header: "Path", value: (u) => u.Path, cell: (u) => u.Path },
+          { id: "created", header: "Created", value: (u) => u.CreateDate?.getTime(), cell: (u) => formatTime(u.CreateDate) },
+          { id: "arn", header: "ARN", value: (u) => u.Arn, cell: (u) => u.Arn },
         ]}
       />
       <FormModal

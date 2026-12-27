@@ -6,17 +6,13 @@ import {
   PurgeQueueCommand,
   type ListQueuesCommandOutput,
 } from "@aws-sdk/client-sqs";
-import Button from "@cloudscape-design/components/button";
 import Checkbox from "@cloudscape-design/components/checkbox";
-import Header from "@cloudscape-design/components/header";
 import Link from "@cloudscape-design/components/link";
-import SpaceBetween from "@cloudscape-design/components/space-between";
-import Table from "@cloudscape-design/components/table";
-import TextFilter from "@cloudscape-design/components/text-filter";
 import { useState } from "react";
 
 import { formatTime, sqs } from "../aws";
-import { ConfirmModal, Empty, NameModal, matches } from "../components";
+import { ConfirmModal, Empty, NameModal } from "../components";
+import { ResourceTable } from "../ResourceTable";
 import { href, useBreadcrumbs, useConsole, useFollow, useLoad } from "../context";
 
 export interface Queue {
@@ -51,68 +47,50 @@ export function SQSQueues() {
   useBreadcrumbs([{ text: "Amazon SQS", path: "/sqs/queues" }]);
   const { region, notify, fail } = useConsole();
   const follow = useFollow();
-  const [filter, setFilter] = useState("");
   const [selected, setSelected] = useState<Queue[]>([]);
   const [creating, setCreating] = useState(false);
   const [fifo, setFifo] = useState(false);
   const [confirm, setConfirm] = useState<"delete" | "purge" | null>(null);
   const { data, loading, reload } = useLoad(() => listQueues(region), []);
-  const queues = (data ?? []).filter((q) => matches(filter, q.name));
   const one = selected.length === 1 ? selected[0] : undefined;
 
   return (
     <>
-      <Table
-        variant="full-page"
-        header={
-          <Header
-            variant="h1"
-            counter={`(${data?.length ?? 0})`}
-            description="Message queues for decoupling the parts of an application."
-            actions={
-              <SpaceBetween direction="horizontal" size="xs">
-                <Button iconName="refresh" ariaLabel="Refresh" onClick={reload} />
-                <Button disabled={!one} onClick={() => setConfirm("purge")}>
-                  Purge
-                </Button>
-                <Button disabled={!one} onClick={() => setConfirm("delete")}>
-                  Delete
-                </Button>
-                <Button variant="primary" onClick={() => setCreating(true)}>
-                  Create queue
-                </Button>
-              </SpaceBetween>
-            }
-          >
-            Queues
-          </Header>
-        }
+      <ResourceTable
+        id="sqs-queues"
+        title="Queues"
+        resourceName="queue"
+        description="Message queues for decoupling the parts of an application."
+        items={data}
         loading={loading}
-        loadingText="Loading queues"
-        items={queues}
-        trackBy="url"
+        trackBy={(q) => q.name}
         selectionType="single"
         selectedItems={selected}
-        onSelectionChange={(e) => setSelected(e.detail.selectedItems)}
-        filter={
-          <TextFilter filteringText={filter} filteringPlaceholder="Search queues by name" onChange={(e) => setFilter(e.detail.filteringText)} />
-        }
+        onSelectionChange={setSelected}
+        onRefresh={reload}
+        actions={[
+          { id: "purge", text: "Purge", disabled: !one },
+          { id: "delete", text: "Delete", disabled: !one },
+        ]}
+        onAction={(id) => setConfirm(id as "delete" | "purge")}
+        create={{ text: "Create queue", onClick: () => setCreating(true) }}
         empty={<Empty title="No queues">Create a queue to send and receive messages.</Empty>}
-        columnDefinitions={[
+        columns={[
           {
             id: "name",
             header: "Name",
+            value: (q) => q.name,
             cell: (q) => (
               <Link href={href(queuePath(q.name))} onFollow={follow}>
                 {q.name}
               </Link>
             ),
           },
-          { id: "type", header: "Type", cell: (q) => (q.attributes.FifoQueue === "true" ? "FIFO" : "Standard") },
-          { id: "created", header: "Created", cell: (q) => formatTime(seconds(q.attributes.CreatedTimestamp)) },
-          { id: "available", header: "Messages available", cell: (q) => q.attributes.ApproximateNumberOfMessages ?? "0" },
-          { id: "flight", header: "Messages in flight", cell: (q) => q.attributes.ApproximateNumberOfMessagesNotVisible ?? "0" },
-          { id: "delayed", header: "Messages delayed", cell: (q) => q.attributes.ApproximateNumberOfMessagesDelayed ?? "0" },
+          { id: "type", header: "Type", value: (q) => (q.attributes.FifoQueue === "true" ? "FIFO" : "Standard"), cell: (q) => (q.attributes.FifoQueue === "true" ? "FIFO" : "Standard") },
+          { id: "created", header: "Created", value: (q) => Number(q.attributes.CreatedTimestamp ?? 0), cell: (q) => formatTime(seconds(q.attributes.CreatedTimestamp)) },
+          { id: "available", header: "Messages available", value: (q) => Number(q.attributes.ApproximateNumberOfMessages ?? 0), cell: (q) => q.attributes.ApproximateNumberOfMessages ?? "0" },
+          { id: "flight", header: "Messages in flight", value: (q) => Number(q.attributes.ApproximateNumberOfMessagesNotVisible ?? 0), cell: (q) => q.attributes.ApproximateNumberOfMessagesNotVisible ?? "0" },
+          { id: "delayed", header: "Messages delayed", value: (q) => Number(q.attributes.ApproximateNumberOfMessagesDelayed ?? 0), hidden: true, cell: (q) => q.attributes.ApproximateNumberOfMessagesDelayed ?? "0" },
         ]}
       />
       <NameModal
