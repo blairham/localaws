@@ -128,7 +128,7 @@ test("the console home shows recently visited services", async ({ console: page 
 });
 
 test("every service's overview renders its resource counts", async ({ console: page }) => {
-  for (const id of ["lambda", "s3", "dynamodb", "kinesis", "sqs", "sns", "events", "logs", "ssm", "iam", "kms", "secretsmanager"]) {
+  for (const id of ["lambda", "s3", "dynamodb", "kinesis", "sqs", "sns", "events", "logs", "ssm", "iam", "kms", "secretsmanager", "vpc"]) {
     await open(page, `/${id}`);
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
     await expect(page.getByText("Resources")).toBeVisible();

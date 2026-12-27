@@ -39,14 +39,22 @@ import { Secrets } from "./pages/Secrets";
 import { SQSQueue } from "./pages/SQSQueue";
 import { SQSQueues } from "./pages/SQSQueues";
 import { ServiceOverview } from "./pages/ServiceOverview";
+import { InternetGateways } from "./pages/InternetGateways";
+import { RouteTable, RouteTables } from "./pages/RouteTables";
+import { SecurityGroup, SecurityGroups } from "./pages/SecurityGroups";
+import { Subnets } from "./pages/Subnets";
+import { VPC, VPCs } from "./pages/VPCs";
 import { AllServices } from "./pages/AllServices";
 import { ServiceSearch } from "./ServiceSearch";
 import { ServicesMenu } from "./ServicesMenu";
 import { overviewPath, serviceOf, services, visit } from "./services";
 
-/** consolePages is each service's first page, by id; services.ts is the catalog. */
+/**
+ * consolePages is each service's first page, by the localaws service name it
+ * runs on (its api, else its id); services.ts is the catalog.
+ */
 export const consolePages: Record<string, { title: string; path: string }> = Object.fromEntries(
-  services.map((s) => [s.id, { title: s.title, path: s.sections[0].path }]),
+  services.map((s) => [s.api ?? s.id, { title: s.title, path: s.sections[0].path }]),
 );
 
 function useDarkMode(): [boolean, (v: boolean) => void] {
@@ -176,6 +184,14 @@ export function App() {
             <Route path="/events/buses/:bus/rules/:rule" element={<EventRule />} />
             <Route path="/kinesis/streams" element={<KinesisStreams />} />
             <Route path="/kinesis/streams/:stream" element={<KinesisStream />} />
+            <Route path="/vpc/vpcs" element={<VPCs />} />
+            <Route path="/vpc/vpcs/:vpc" element={<VPC />} />
+            <Route path="/vpc/subnets" element={<Subnets />} />
+            <Route path="/vpc/route-tables" element={<RouteTables />} />
+            <Route path="/vpc/route-tables/:id" element={<RouteTable />} />
+            <Route path="/vpc/internet-gateways" element={<InternetGateways />} />
+            <Route path="/vpc/security-groups" element={<SecurityGroups />} />
+            <Route path="/vpc/security-groups/:id" element={<SecurityGroup />} />
             <Route path="/services" element={<AllServices />} />
             <Route path="/:service" element={<ServiceOverview />} />
             <Route path="*" element={<NotFound />} />

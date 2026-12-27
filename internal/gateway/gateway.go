@@ -23,6 +23,7 @@ import (
 	"github.com/blairham/localaws/internal/awsproto"
 	"github.com/blairham/localaws/internal/console"
 	"github.com/blairham/localaws/internal/dynamodb"
+	"github.com/blairham/localaws/internal/ec2"
 	"github.com/blairham/localaws/internal/events"
 	"github.com/blairham/localaws/internal/iam"
 	"github.com/blairham/localaws/internal/kinesis"
@@ -40,6 +41,7 @@ import (
 // The services' names: their SigV4 signing names, and what -services takes.
 const (
 	svcDynamoDB       = "dynamodb"
+	svcEC2            = "ec2"
 	svcEvents         = "events"
 	svcIAM            = "iam"
 	svcKinesis        = "kinesis"
@@ -57,6 +59,7 @@ const (
 // Services lists every service localaws emulates, in display order.
 var Services = []string{
 	svcDynamoDB,
+	svcEC2,
 	svcEvents,
 	svcIAM,
 	svcKinesis,
@@ -122,6 +125,8 @@ func (g *Gateway) build(name string) http.Handler {
 	switch name {
 	case svcDynamoDB:
 		return dynamodb.New()
+	case svcEC2:
+		return ec2.New()
 	case svcEvents:
 		return events.New(g.deliverEvent)
 	case svcIAM:

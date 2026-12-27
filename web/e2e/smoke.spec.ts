@@ -16,6 +16,11 @@ const pages: [string, string][] = [
   ["/kms/keys", "Customer managed keys"],
   ["/secretsmanager/secrets", "Secrets"],
   ["/ssm/parameters", "My parameters"],
+  ["/vpc/vpcs", "Your VPCs"],
+  ["/vpc/subnets", "Subnets"],
+  ["/vpc/route-tables", "Route tables"],
+  ["/vpc/internet-gateways", "Internet gateways"],
+  ["/vpc/security-groups", "Security groups"],
 ];
 
 for (const [route, heading] of pages) {

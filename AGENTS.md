@@ -40,6 +40,7 @@ internal/sns/         query protocol; delivers to sqs in-process and to http(s) 
 internal/events/      JSON (AWSEvents); EventBridge: buses, rules, targets; delivers to sqs and sns in-process through the gateway's deliverEvent
 internal/eventpattern/ EventBridge's event pattern language: Parse validates (InvalidEventPatternException), Match tests an event
 internal/kinesis/     JSON (Kinesis_20131202); streams, shards (records.go: hash routing, iterators, GetRecords, retention), tags
+internal/ec2/         EC2 query protocol (its own: no .member, no Result element, <item> lists, <Response><Errors>); networking per region (region.go: default VPC, zones), vpcs.go, securitygroups.go, routing.go (gateways, route tables, ACLs, tags)
 internal/dynamodb/    JSON; value.go (attribute values), expr.go (expression parser and evaluator)
 internal/iam/         query protocol; global (no region in ARNs); principals.go, policies.go; nothing is enforced
 internal/kms/         JSON (TrentService); real crypto in crypto.go (the "lkms" ciphertext format names its key); grants.go
