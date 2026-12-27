@@ -21,6 +21,7 @@ make run          # build, then localaws serve in the foreground (no kind)
 make image        # docker build -t localaws:dev .
 make ui           # build the web console (web/, needs Node) into internal/console/dist; then make build embeds it
 make ui-dev       # the console from Vite with hot reload, against a localaws on :4566
+make ui-test      # the console's browser tests (web/e2e, Playwright) against a real localaws on :4610; PLAYWRIGHT_CHANNEL=chrome uses your Chrome
 go test ./internal/gateway -run TestDynamoDB -v
 ```
 
@@ -61,7 +62,7 @@ Services run only when enabled (`-services`, `LOCALAWS_SERVICES`, a project's `.
 - It uses only public AWS APIs through the AWS SDK for JavaScript, never a private localaws endpoint other than `/_localaws/health`, `/_localaws/services` and `/_localaws/reset`. A console page for a service is also a demonstration that the service's wire format works from the JS SDK.
 - It is localaws's console: Cloudscape for the familiar look, but no AWS logo, trademarks or "AWS Management Console" naming.
 - It lives at `/` for an unsigned browser `GET /` that accepts HTML (`console.IsPageLoad`); signed requests are S3. Routes are fragments (`/#/...`) so the server never sees a console path, and `/_localaws/ui/<route>` redirects to `/#/<route>`.
-- A new page: add its route in `web/src/App.tsx` and its entry in `consolePages`.
+- A new page: add its route in `web/src/App.tsx` and its entry in `consolePages`. Add its main flow to `web/e2e` too: the `Console` CI job drives every service's page in Chromium, each test starting from a reset localaws. Assert on what only the API's answer can put on the page, never on text the page already shows (a Lambda handler's source holds its own return value).
 
 ## Conventions
 
@@ -77,6 +78,7 @@ Services run only when enabled (`-services`, `LOCALAWS_SERVICES`, a project's `.
 
 - `ci.yml` calls `blairham/.github`'s `go-ci.yml` (Pre-commit, Build and test, Fuzz) and `go-image.yml`
   (the Dockerfile's default, from-source stage); its checks report as `CI / <job>` and `Image / Build image`.
+  Its own `Console` job runs the console's Playwright tests (`make ui-test`).
 - `pr-title.yml` requires a Conventional Commit title: it is the changelog entry and the bump.
 - Releases are release-please's (`release-please.yml`): merging its `chore(main): release X.Y.Z` pull
   request tags and calls `release.yml`, which runs `go-release.yml` with GoReleaser (`.goreleaser.yaml`):

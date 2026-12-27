@@ -5,3 +5,5 @@ coverage.out
 # The built console is embedded from here; only the placeholder is tracked.
 /internal/console/dist/*
 !/internal/console/dist/.keep
+/web/test-results/
+/web/playwright-report/
