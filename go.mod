@@ -8,6 +8,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/credentials v1.22.3
 	github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs v1.96.1
 	github.com/aws/aws-sdk-go-v2/service/dynamodb v1.76.3
+	github.com/aws/aws-sdk-go-v2/service/ec2 v1.358.0
 	github.com/aws/aws-sdk-go-v2/service/eventbridge v1.57.3
 	github.com/aws/aws-sdk-go-v2/service/iam v1.72.3
 	github.com/aws/aws-sdk-go-v2/service/kinesis v1.60.3

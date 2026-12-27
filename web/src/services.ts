@@ -11,6 +11,17 @@ import { ListTopicsCommand } from "@aws-sdk/client-sns";
 import { ListQueuesCommand } from "@aws-sdk/client-sqs";
 import { DescribeParametersCommand } from "@aws-sdk/client-ssm";
 
+import {
+  label,
+  listInternetGateways,
+  listRouteTables,
+  listSecurityGroups,
+  listSubnets,
+  listVpcs,
+  routeTablePath,
+  securityGroupPath,
+  vpcPath,
+} from "./pages/vpcCommon";
 import { dynamodb, events, iam, kinesis, kms, lambda, logs, s3, secrets, sns, sqs, ssm } from "./aws";
 
 /** A page in a service's side navigation. */
@@ -33,6 +44,11 @@ export interface Section {
 /** A service in the console: where it is found and what its navigation holds. */
 export interface Service {
   id: string;
+  /**
+   * api is the localaws service name (what -services takes) the pages run on,
+   * when it differs from id: the VPC pages run on "ec2".
+   */
+  api?: string;
   title: string;
   /** short is what the search also matches, such as an abbreviation. */
   short?: string;
@@ -49,6 +65,7 @@ export const categories = [
   "Database",
   "Analytics",
   "Application integration",
+  "Networking and content delivery",
   "Management and governance",
   "Security, identity and compliance",
 ] as const;
@@ -61,6 +78,7 @@ export const categoryColor: Record<Category, string> = {
   Database: "#3b48cc",
   Analytics: "#7b3fe4",
   "Application integration": "#c7135f",
+  "Networking and content delivery": "#8c4fff",
   "Management and governance": "#b0186b",
   "Security, identity and compliance": "#c42b3f",
 };
@@ -72,6 +90,7 @@ export const categoryIcon: Record<Category, IconProps.Name> = {
   Database: "view-horizontal",
   Analytics: "pie-chart",
   "Application integration": "share",
+  "Networking and content delivery": "share",
   "Management and governance": "sliders",
   "Security, identity and compliance": "security",
 };
@@ -240,6 +259,45 @@ export const services: Service[] = [
     ],
   },
   {
+    id: "vpc",
+    api: "ec2",
+    title: "VPC",
+    short: "Virtual Private Cloud",
+    description: "Networks with subnets, route tables, internet gateways and security groups.",
+    category: "Networking and content delivery",
+    icon: "globe",
+    sections: [
+      {
+        text: "Your VPCs",
+        path: "/vpc/vpcs",
+        list: async (r) => (await listVpcs(r)).map((v) => ({ name: label(v.VpcId, v.Tags), path: vpcPath(v.VpcId!) })),
+      },
+      {
+        text: "Subnets",
+        path: "/vpc/subnets",
+        list: async (r) => (await listSubnets(r)).map((s) => ({ name: label(s.SubnetId, s.Tags), path: "/vpc/subnets" })),
+      },
+      {
+        text: "Route tables",
+        path: "/vpc/route-tables",
+        list: async (r) =>
+          (await listRouteTables(r)).map((t) => ({ name: label(t.RouteTableId, t.Tags), path: routeTablePath(t.RouteTableId!) })),
+      },
+      {
+        text: "Internet gateways",
+        path: "/vpc/internet-gateways",
+        list: async (r) =>
+          (await listInternetGateways(r)).map((g) => ({ name: label(g.InternetGatewayId, g.Tags), path: "/vpc/internet-gateways" })),
+      },
+      {
+        text: "Security groups",
+        path: "/vpc/security-groups",
+        list: async (r) =>
+          (await listSecurityGroups(r)).map((g) => ({ name: label(g.GroupId, g.Tags), path: securityGroupPath(g.GroupId!) })),
+      },
+    ],
+  },
+  {
     id: "logs",
     title: "CloudWatch",
     short: "CloudWatch Logs",
@@ -395,7 +453,7 @@ export async function findResources(
 
 /** Every service localaws emulates, by id, including those with no console pages. */
 export const serviceNames: Record<string, string> = {
-  ...Object.fromEntries(services.map((s) => [s.id, s.short && s.short.length <= 5 ? `${s.title} (${s.short})` : s.title])),
+  ...Object.fromEntries(services.map((s) => [s.api ?? s.id, s.short && s.short.length <= 5 ? `${s.title} (${s.short})` : s.title])),
   sts: "Security Token Service (STS)",
 };
 

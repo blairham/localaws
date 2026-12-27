@@ -1,5 +1,6 @@
 import { CloudWatchLogsClient } from "@aws-sdk/client-cloudwatch-logs";
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
+import { EC2Client } from "@aws-sdk/client-ec2";
 import { EventBridgeClient } from "@aws-sdk/client-eventbridge";
 import { KinesisClient } from "@aws-sdk/client-kinesis";
 import { IAMClient } from "@aws-sdk/client-iam";
@@ -148,3 +149,5 @@ export const events = (region: string) =>
 
 export const kinesis = (region: string) =>
   client("kinesis", region, () => new KinesisClient({ region, endpoint, credentials }));
+
+export const ec2 = (region: string) => client("ec2", region, () => new EC2Client({ region, endpoint, credentials }));
