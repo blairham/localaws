@@ -219,7 +219,7 @@ func serve(c serveConfig) error {
 	if err != nil {
 		return err
 	}
-	srv := &http.Server{Handler: gw, ReadHeaderTimeout: 30 * time.Second}
+	srv := newServer(gw)
 	log.Info(
 		"localaws ready",
 		"version",
@@ -400,4 +400,14 @@ export AWS_DEFAULT_REGION=${AWS_DEFAULT_REGION:-us-east-1}
 export AWS_REGION=${AWS_REGION:-us-east-1}
 # eval "$(localaws env)" to apply
 `, endpoint())
+}
+
+// newServer serves HTTP/1.1 and unencrypted HTTP/2 (h2c) on one port.
+// The AWS SDK for JavaScript's Kinesis client speaks HTTP/2 in Node.js,
+// over plain http:// as well, so without h2c it cannot reach localaws.
+func newServer(h http.Handler) *http.Server {
+	var p http.Protocols
+	p.SetHTTP1(true)
+	p.SetUnencryptedHTTP2(true)
+	return &http.Server{Handler: h, ReadHeaderTimeout: 30 * time.Second, Protocols: &p}
 }

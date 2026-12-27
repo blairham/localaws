@@ -25,6 +25,7 @@ import (
 	"github.com/blairham/localaws/internal/dynamodb"
 	"github.com/blairham/localaws/internal/events"
 	"github.com/blairham/localaws/internal/iam"
+	"github.com/blairham/localaws/internal/kinesis"
 	"github.com/blairham/localaws/internal/kms"
 	"github.com/blairham/localaws/internal/lambda"
 	"github.com/blairham/localaws/internal/logs"
@@ -41,6 +42,7 @@ const (
 	svcDynamoDB       = "dynamodb"
 	svcEvents         = "events"
 	svcIAM            = "iam"
+	svcKinesis        = "kinesis"
 	svcKMS            = "kms"
 	svcLambda         = "lambda"
 	svcLogs           = "logs"
@@ -57,6 +59,7 @@ var Services = []string{
 	svcDynamoDB,
 	svcEvents,
 	svcIAM,
+	svcKinesis,
 	svcKMS,
 	svcLambda,
 	svcLogs,
@@ -123,6 +126,8 @@ func (g *Gateway) build(name string) http.Handler {
 		return events.New(g.deliverEvent)
 	case svcIAM:
 		return iam.New()
+	case svcKinesis:
+		return kinesis.New()
 	case svcKMS:
 		return kms.New()
 	case svcLambda:
@@ -216,6 +221,7 @@ var targetPrefixes = map[string]string{
 	"TrentService":      svcKMS,
 	"Logs_20140328":     svcLogs,
 	"AWSEvents":         svcEvents,
+	"Kinesis_20131202":  svcKinesis,
 }
 
 var queryActions = map[string]string{
