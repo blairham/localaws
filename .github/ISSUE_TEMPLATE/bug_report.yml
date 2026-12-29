@@ -16,7 +16,7 @@ body:
     id: version
     attributes:
       label: localaws version or commit
-      description: The output of `localaws version`.
+      description: The output of `localaws version`, or `gateway version`.
     validations:
       required: true
   - type: dropdown
@@ -53,5 +53,5 @@ body:
     id: logs
     attributes:
       label: localaws logs
-      description: From `localaws logs`, or the process's output with `-runtime process`.
+      description: From `localaws logs`, or the gateway's output when you run it yourself.
       render: shell

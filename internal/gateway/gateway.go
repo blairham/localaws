@@ -8,6 +8,7 @@
 package gateway
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -115,6 +116,40 @@ func (g *Gateway) Reset() {
 	for name := range g.enabled {
 		g.handlers[name] = g.build(name)
 	}
+}
+
+// ResetServices discards the named services' state alone. Each must be
+// enabled; none is reset unless all are.
+func (g *Gateway) ResetServices(names ...string) error {
+	if err := known(names); err != nil {
+		return err
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for _, n := range names {
+		if !g.enabled[n] {
+			return fmt.Errorf("service %s is not enabled", n)
+		}
+	}
+	// SQS's queues are shared with SNS, which delivers into them: emptying
+	// them means a new queue store, and an SNS built on it.
+	if slices.Contains(names, svcSQS) {
+		g.queue = nil
+		if g.enabled[svcSNS] && !slices.Contains(names, svcSNS) {
+			names = append(names, svcSNS)
+		}
+	}
+	for _, n := range names {
+		g.release(g.handlers[n])
+		g.handlers[n] = g.build(n)
+	}
+	return nil
+}
+
+// ServiceReset is the optional body of POST /_localaws/reset: the services
+// to reset, or every one when it is empty.
+type ServiceReset struct {
+	Services []string `json:"services,omitempty"`
 }
 
 // build makes a fresh service. Only enabled services are ever built, so a
@@ -407,9 +442,7 @@ func (g *Gateway) serveInternal(w http.ResponseWriter, r *http.Request) {
 	case path == "/services" && r.Method == http.MethodPost:
 		g.changeServices(w, r)
 	case path == "/reset" && r.Method == http.MethodPost:
-		g.Reset()
-		g.log.Info("state reset")
-		_ = json.NewEncoder(w).Encode(map[string]string{"status": "reset"})
+		g.reset(w, r)
 	default:
 		w.WriteHeader(http.StatusNotFound)
 		_ = json.NewEncoder(w).Encode(map[string]string{"error": "not found"})
@@ -455,6 +488,26 @@ func (g *Gateway) changeServices(w http.ResponseWriter, r *http.Request) {
 	}
 	g.log.Info("services changed", "enabled", strings.Join(c.Enable, ","), "disabled", strings.Join(c.Disable, ","))
 	g.writeJSON(w, http.StatusOK, map[string]any{"services": g.health().Services})
+}
+
+func (g *Gateway) reset(w http.ResponseWriter, r *http.Request) {
+	var c ServiceReset
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<16))
+	if err == nil && len(bytes.TrimSpace(body)) > 0 {
+		err = json.Unmarshal(body, &c)
+	}
+	if err != nil {
+		g.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "the body must be JSON: " + err.Error()})
+		return
+	}
+	if len(c.Services) == 0 {
+		g.Reset()
+	} else if err := g.ResetServices(c.Services...); err != nil {
+		g.writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	g.log.Info("state reset", "services", strings.Join(c.Services, ","))
+	g.writeJSON(w, http.StatusOK, map[string]string{"status": "reset"})
 }
 
 // writeJSON writes v as an internal endpoint's answer.

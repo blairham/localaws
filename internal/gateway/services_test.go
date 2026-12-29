@@ -135,4 +135,33 @@ func TestServiceSelection(t *testing.T) {
 	if _, services = changeServices(t, url, `{}`); services["s3"] != "running" || services["dynamodb"] != "disabled" {
 		t.Fatalf("after reset, services = %v", services)
 	}
+
+	// Resetting one service empties it and leaves the others.
+	must(s3c.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: aws.String("kept")}))(t)
+	must(q.CreateQueue(ctx, &sqs.CreateQueueInput{QueueName: aws.String("emptied")}))(t)
+	if code := resetServices(t, url, `{"services":["sqs"]}`); code != http.StatusOK {
+		t.Fatalf("reset of sqs: %d", code)
+	}
+	if n := queueNames(t, q); n != 0 {
+		t.Fatalf("queues after resetting SQS = %d, want 0", n)
+	}
+	if b := must(s3c.ListBuckets(ctx, &s3.ListBucketsInput{}))(t).Buckets; len(b) != 1 {
+		t.Fatalf("buckets after resetting SQS alone = %d, want 1", len(b))
+	}
+	for _, body := range []string{`{"services":["dynamodb"]}`, `{"services":["nope"]}`, `not json`} {
+		if code := resetServices(t, url, body); code != http.StatusBadRequest {
+			t.Errorf("reset %s: %d, want 400", body, code)
+		}
+	}
+}
+
+func resetServices(t *testing.T, url, body string) int {
+	t.Helper()
+	req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, url+"/_localaws/reset", strings.NewReader(body))
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close() //nolint:errcheck,gosec // test response body
+	return resp.StatusCode
 }

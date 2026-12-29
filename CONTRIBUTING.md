@@ -6,7 +6,7 @@ Thank you for considering a contribution. Please read this before opening a pull
 
 1. **The server is stdlib only.** `internal/gateway` and the services under it import the standard library
    and each other, nothing else; `go list -deps ./internal/gateway` must show no Kubernetes or kind package.
-   Only the CLI's kind runtime (`internal/kindrt`) imports kind.
+   Only the AWS pack (`awspack/`, `cmd/pack`) imports Kubernetes packages.
 2. **The real AWS SDK is the test.** Every operation is proven by `internal/gateway/sdk_test.go` driving it
    with the AWS SDK for Go, and the test fails on any SDK warning. An operation the SDK cannot use is not
    done, whatever its own unit tests say. Never answer an operation that is not implemented with a made-up

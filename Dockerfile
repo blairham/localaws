@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
-# localaws's image: `localaws start` runs it in a kind cluster, and
-# `docker run -p 4566:4566` runs it bare.
+# The AWS gateway's image: the AWS pack runs it in a kind cluster or a docker
+# session, and `docker run -p 4566:4566` runs it bare.
 #
 # Distroless, static, non-root. Base images are pinned by digest; Renovate
 # moves the pins.
@@ -25,28 +25,28 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     test -f internal/console/dist/index.html && \
     CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
-    go build -trimpath -ldflags="-s -w -X main.Version=${VERSION}" -o /out/localaws ./cmd/localaws
+    go build -trimpath -ldflags="-s -w -X main.Version=${VERSION}" -o /out/gateway ./cmd/gateway
 
 # The distroless `nonroot` variant runs as uid 65532 and carries CA
 # certificates, /etc/passwd and tzdata.
 FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab AS runtime
-LABEL org.opencontainers.image.title="localaws" \
+LABEL org.opencontainers.image.title="localcloud-aws" \
       org.opencontainers.image.description="AWS APIs on one port, in memory, for tests and local development" \
       org.opencontainers.image.source="https://github.com/localcloud-io/localcloud-aws" \
       org.opencontainers.image.licenses="Apache-2.0"
 EXPOSE 4566
-# The kind runtime's pod replaces CMD with its own serve flags.
-ENTRYPOINT ["/usr/local/bin/localaws"]
-CMD ["serve", "-listen", ":4566"]
+# The pack's pod and container replace CMD with their own flags.
+ENTRYPOINT ["/usr/local/bin/gateway"]
+CMD ["-listen", ":4566"]
 
 # The published image: GoReleaser's build context holds <os>/<arch>/<binary>
 # for the platform being built, so this stage compiles nothing; it ships the
 # same binary as the release archives. See dockers_v2 in .goreleaser.yaml.
 FROM runtime AS release
 ARG TARGETOS TARGETARCH
-COPY ${TARGETOS}/${TARGETARCH}/localaws /usr/local/bin/localaws
+COPY ${TARGETOS}/${TARGETARCH}/gateway /usr/local/bin/gateway
 
 # Default: built from source (`make image`, CI). Last, so a bare
 # `docker build .` gets it.
 FROM runtime
-COPY --from=build /out/localaws /usr/local/bin/localaws
+COPY --from=build /out/gateway /usr/local/bin/gateway
