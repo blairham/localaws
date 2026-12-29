@@ -6,10 +6,16 @@
 // people start it through localcloud (or its localaws alias), not by hand.
 //
 //	gateway [-listen :4566] [-services s3,sqs] [-log-format text|json] [-quiet]
+//	        [-engines none|docker] [-docker-socket /var/run/docker.sock] [-engines-owner name]
 //	gateway version
+//
+// -engines docker runs RDS, ElastiCache and MSK engines as containers on
+// the Docker daemon at -docker-socket. Access to that socket is root on
+// the Docker host: it is off unless asked for.
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -25,6 +31,7 @@ import (
 	"syscall"
 	"time"
 
+	enginesdocker "github.com/localcloud-io/localcloud-aws/internal/engines/docker"
 	"github.com/localcloud-io/localcloud-aws/internal/gateway"
 )
 
@@ -41,7 +48,9 @@ func main() {
 // config is the gateway's flags.
 type config struct {
 	listen, services, logFormat string
-	quiet                       bool
+	// engines is the engine driver: none or docker.
+	engines, dockerSocket, enginesOwner string
+	quiet                               bool
 }
 
 func envOr(name, def string) string {
@@ -64,6 +73,12 @@ func parse(args []string, stderr io.Writer) (config, error) {
 	fs.StringVar(&c.services, "services", envOr("LOCALAWS_SERVICES", ""), "comma-separated services to run (default: all)")
 	fs.StringVar(&c.logFormat, "log-format", "text", "request log format: text or json")
 	fs.BoolVar(&c.quiet, "quiet", false, "log only errors")
+	fs.StringVar(&c.engines, "engines", envOr("LOCALAWS_ENGINES", "none"),
+		"where RDS, ElastiCache and MSK run their engines: none, or docker (root-equivalent access to the Docker daemon)")
+	fs.StringVar(&c.dockerSocket, "docker-socket", envOr("LOCALAWS_DOCKER_SOCKET", enginesdocker.DefaultSocket),
+		"the Docker daemon's unix socket, for -engines docker")
+	fs.StringVar(&c.enginesOwner, "engines-owner", envOr("LOCALAWS_ENGINES_OWNER", ""),
+		"the owner label on this gateway's engine containers (default: the host name)")
 	if err := fs.Parse(args); err != nil {
 		return c, err
 	}
@@ -72,6 +87,9 @@ func parse(args []string, stderr io.Writer) (config, error) {
 	}
 	if c.logFormat != "text" && c.logFormat != "json" {
 		return c, fmt.Errorf("-log-format %q: text or json", c.logFormat)
+	}
+	if c.engines != "none" && c.engines != "docker" {
+		return c, fmt.Errorf("-engines %q: none or docker", c.engines)
 	}
 	_, err := c.enabled()
 	return c, err
@@ -126,7 +144,27 @@ func serve(ctx context.Context, c config, stderr io.Writer) error {
 	}
 	log := slog.New(handler)
 
-	gw := gateway.New(enabled, Version, log)
+	var opts []gateway.Option
+	if c.engines == "docker" {
+		drv, derr := enginesdocker.New(ctx, enginesdocker.Config{
+			Socket: c.dockerSocket, Owner: c.enginesOwner, Log: log.With("component", "engines"),
+		})
+		if derr != nil {
+			return derr
+		}
+		// After the gateway's Close, which deletes every engine: removes
+		// what is left, and the driver's network. ctx is done by then; the
+		// removal gets its own two minutes.
+		defer func() {
+			sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
+			defer cancel()
+			if serr := drv.Shutdown(sctx); serr != nil {
+				log.Error("removing the engines", "err", serr)
+			}
+		}()
+		opts = append(opts, gateway.WithEngines(drv))
+	}
+	gw := gateway.New(enabled, Version, log, opts...)
 	// Stops what services started, such as Lambda's function runtimes.
 	defer func() { _ = gw.Close() }() //nolint:errcheck // shutting down regardless
 	var lc net.ListenConfig
@@ -143,6 +181,8 @@ func serve(ctx context.Context, c config, stderr io.Writer) error {
 		ln.Addr().String(),
 		"services",
 		strings.Join(gw.Enabled(), ","),
+		"engines",
+		cmp.Or(c.engines, "none"),
 	)
 
 	errc := make(chan error, 1)

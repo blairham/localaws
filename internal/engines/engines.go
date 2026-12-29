@@ -49,6 +49,12 @@ var ErrNoDriver = errors.New(
 		"or on Docker with the pack option engines=true",
 )
 
+// ErrUnsupported wraps a driver's refusal of a spec it cannot run as asked
+// (TLS on a driver that serves plaintext only, say): the request is the
+// client's to change, so services answer it as a bad request, not as an
+// internal failure.
+var ErrUnsupported = errors.New("not supported by this engine driver")
+
 // Kind is an engine.
 type Kind string
 

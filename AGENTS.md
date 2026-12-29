@@ -36,7 +36,7 @@ root one.
 ## Layout
 
 ```
-cmd/gateway/          the server's main: -listen, -services, -log-format, -quiet; what the image runs
+cmd/gateway/          the server's main: -listen, -services, -log-format, -quiet, -engines none|docker, -docker-socket, -engines-owner; what the image runs
 cmd/pack/             the AWS pack's plugin main (ghcr.io/localcloud-io/cloud/aws/pack, family cloud-pack-aws)
 awspack/              the pack: Info/Install/Status/Access/Reset/Uninstall; kube.go (namespace localcloud-aws, Deployment and NodePort Service, the API server's service proxy), docker.go (the Docker Engine API, container localcloud-aws on 127.0.0.1)
 internal/gateway/     the edge router; sdk_test.go drives every service with the real AWS SDK for Go
@@ -56,7 +56,8 @@ internal/kms/         JSON (TrentService); real crypto in crypto.go (the "lkms" 
 internal/lambda/      REST-JSON; runtime.go is the Lambda Runtime API and the pools of execution environments; executor.go runs them (ProcessExecutor: child processes, with the embedded bootstrap/ runtime clients for Node.js and Python)
 internal/logs/        JSON (Logs_20140328); filter.go is the filter-pattern engine (terms, %regex%, JSON); filters.go stores metric and subscription filters
 internal/secretsmanager/, internal/ssm/, internal/sts/
-internal/engines/     the Engines interface the data services (RDS, ...) run real engines through: Ensure, Status, Restart, Delete; None (no driver: every Create is refused, saying what is missing) and Fake (tests); stdlib only, a driver is handed in with gateway.WithEngines
+internal/engines/     the Engines interface the data services (RDS, ...) run real engines through: Ensure, Status, Restart, Delete; None (no driver: every Create is refused, saying what is missing) and Fake (tests); ErrUnsupported (a spec a driver refuses, answered as a bad request); stdlib only, a driver is handed in with gateway.WithEngines
+internal/engines/docker/ the Docker driver (-engines docker): the Docker Engine API on a unix socket, stdlib only (never awspack's client); containers of pinned official images (images.go), labeled with the owner, a volume per node, ports on 127.0.0.1; readiness probes per protocol (probe.go); plaintext only; unit tests against a fake Engine API (fake_test.go), and e2e_test.go (build tag enginese2e) for the `Engines (docker)` CI job
 internal/rds/         query protocol; DB instances over engines (instances.go), subnet and parameter groups (groups.go, stored), engine versions (versions.go)
 internal/elasticache/ query protocol; replication groups (cluster mode disabled) and single-node cache clusters over engines (caches.go), subnet groups and tags (elasticache.go), engine versions (versions.go)
 internal/kafka/       MSK, REST-JSON (signing name kafka); provisioned clusters over engines, v1 and v2 (clusters.go), configurations passed to the engine as server.properties, Kafka versions and tags (kafka.go)
@@ -68,6 +69,12 @@ A data service keeps its control-plane state itself and reports the engine's sta
 an assumed one. Its constructor starts nothing; Create starts an engine, and Close (disable, reset) deletes them all.
 Each such service also gets a control-plane probe in `awspack/probes_test.go`, which the `Pack conformance` job runs
 against the image.
+
+**Engines on Docker are opt-in and must stay so.** The pack's `engines: true` (the gateway's `-engines docker`)
+mounts the Docker socket into the gateway and runs it as root in its container: root-equivalent access to the Docker
+host. Never make it a default, and keep the warning in `docs/reference/pack.md` and `docs/reference/gateway.md`. The
+option is refused on Kubernetes until a Kubernetes driver exists. A change of `engines` replaces the gateway's
+container (the socket mount is set at creation); a change of services still never does.
 
 ## The eks module
 
@@ -152,6 +159,9 @@ Services run only when enabled (the gateway's `-services` or `LOCALAWS_SERVICES`
   renders it from go.work.
   Its own `Console` job runs the console's Playwright tests (`make ui-test`), and `Pack conformance` runs
   `make conformance` on the runner's docker and fails unless both modes (in process and dialed) ran.
+  `Engines (docker)` runs the gateway with `-engines docker` on the runner's daemon and drives RDS Postgres,
+  ElastiCache Valkey and a three-broker MSK cluster with the real SDK (`internal/engines/docker/e2e_test.go`); it
+  fails unless all three cases ran and nothing with its owner label is left.
 - `publish-plugin.yml` publishes `cmd/pack` at each `vX.Y.Z` release as the registry plugin
   `localcloud-io/cloud/aws/pack`, signed keylessly as that workflow at the tag, then asks
   localcloud-io/localcloud to rebuild its plugin index (`plugin-released`).

@@ -7,6 +7,7 @@ there is no docker (the release archives carry it, and `make build` gives `dist/
 
 ```
 gateway [-listen :4566] [-services s3,sqs] [-log-format text|json] [-quiet]
+        [-engines none|docker] [-docker-socket /var/run/docker.sock] [-engines-owner name]
 gateway version
 ```
 
@@ -18,6 +19,9 @@ gateway version
 | `-services` | every service | comma-separated services to run |
 | `-log-format` | `text` | the request log's format: `text` or `json` |
 | `-quiet` | | log only errors |
+| `-engines` | `none` | where RDS, ElastiCache and MSK run their engines: `none` (creates are refused, saying so) or `docker` |
+| `-docker-socket` | `/var/run/docker.sock` | the Docker daemon's unix socket, for `-engines docker` |
+| `-engines-owner` | the host name | the owner label on this gateway's engine containers; two gateways on one daemon need different owners |
 
 A leading `serve` is accepted and ignored, for scripts written for the old `localaws serve`.
 
@@ -27,6 +31,35 @@ A leading `serve` is accepted and ignored, for scripts written for the old `loca
 | --- | --- |
 | `LOCALAWS_LISTEN` | the address to listen on, when `-listen` is not given |
 | `LOCALAWS_SERVICES` | the services to run, when `-services` is not given |
+| `LOCALAWS_ENGINES` | the engine driver, when `-engines` is not given |
+| `LOCALAWS_DOCKER_SOCKET` | the Docker socket, when `-docker-socket` is not given |
+| `LOCALAWS_ENGINES_OWNER` | the engines' owner label, when `-engines-owner` is not given |
+
+## Engines on Docker
+
+> **Warning:** `-engines docker` gives the gateway the Docker daemon's socket, which is root-equivalent access to
+> the Docker host: whoever can drive the gateway's engine driver can start any container. It is off by default; turn
+> it on only on a machine where that is acceptable, such as your own laptop or a CI runner.
+
+With `-engines docker`, each RDS instance, ElastiCache cache and MSK cluster is real containers of the official
+image pinned for its engine version (`internal/engines/docker/images.go`): `postgres`, `mysql`, `valkey/valkey`,
+`redis` and `apache/kafka` (KRaft). Each node's data is in a named volume, removed when the resource is deleted.
+Each engine's port is published on `127.0.0.1` at a free host port, and that address is the endpoint the service
+reports, for clients on the Docker host. The resource is `creating` until every node answers its protocol
+(a Postgres startup, a MySQL greeting, a Redis or Valkey `PING`, a Kafka `Metadata` request listing every broker).
+
+- An MSK cluster of N brokers is N containers in one KRaft quorum, each a broker and a controller: its N
+  bootstrap addresses are N real brokers.
+- An ElastiCache replication group's replicas are containers following the primary; the reader endpoint is the
+  first replica.
+- TLS is not served: transit encryption on ElastiCache, and MSK's `TLS` and `TLS_PLAINTEXT` client traffic, are
+  refused with `InvalidParameterCombination` or `BadRequestException`. MSK defaults to `TLS`, so ask for
+  `PLAINTEXT`. (A `TLS_PLAINTEXT` cluster serving only plaintext would report TLS brokers that do not answer.)
+- Everything the driver makes is labeled `io.localcloud.aws.engine.owner=<owner>`. Delete, disable and reset
+  remove only an engine's own containers; the gateway removes whatever its owner left when it starts, and
+  everything it made (and its network) when it stops.
+- The engines run on a user-defined network: the gateway's own when it runs in a container on one, else
+  `localaws-engines-<hash>`, which the driver makes.
 
 ## HTTP endpoints
 

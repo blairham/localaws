@@ -19,6 +19,10 @@
 //	port       the host port clients use (default 4566)
 //	endpoint   the URL clients use (default http://localhost:<port>)
 //	node-port  on Kubernetes, the Service's node port (default 30566)
+//	engines    true runs RDS, ElastiCache and MSK engines as containers on the
+//	           session's Docker daemon (default false; Docker sessions only).
+//	           It mounts the Docker socket into the gateway, which is
+//	           root-equivalent access to the Docker host.
 package awspack
 
 import (
@@ -54,18 +58,23 @@ const (
 	Region = "us-east-1"
 )
 
+// Options are the Install options the pack takes; see the package doc.
+var Options = []string{"image", optPort, "endpoint", "node-port", "engines"}
+
+const optPort = "port"
+
 var descriptions = map[string]string{
 	"dynamodb":       "DynamoDB tables, items, queries and transactions",
 	"ec2":            "EC2 networking: VPCs, subnets, security groups, routing",
-	"elasticache":    "ElastiCache Valkey and Redis OSS caches (engines need a driver)",
+	"elasticache":    "ElastiCache Valkey and Redis OSS caches (engines need a driver: option engines=true on Docker)",
 	"events":         "EventBridge buses, rules and targets",
 	"iam":            "IAM users, roles, groups and policies (stored, not enforced)",
-	"kafka":          "MSK provisioned Kafka clusters (engines need a driver)",
+	"kafka":          "MSK provisioned Kafka clusters (engines need a driver: option engines=true on Docker)",
 	"kinesis":        "Kinesis Data Streams",
 	"kms":            "KMS keys with real cryptography",
 	"lambda":         "Lambda functions from zip packages",
 	"logs":           "CloudWatch Logs with filter patterns",
-	"rds":            "RDS PostgreSQL and MySQL instances (engines need a driver)",
+	"rds":            "RDS PostgreSQL and MySQL instances (engines need a driver: option engines=true on Docker)",
 	"s3":             "S3 buckets and objects",
 	"secretsmanager": "Secrets Manager",
 	"sns":            "SNS topics, delivering to SQS and HTTP",
@@ -109,6 +118,9 @@ type spec struct {
 	Services []string
 	Port     int
 	NodePort int
+	// Engines runs the data services' engines on the session's Docker
+	// daemon (the gateway's -engines docker, with the socket mounted).
+	Engines bool
 }
 
 func backendFor(ctx context.Context, s cluster.Session) (backend, error) {
@@ -155,18 +167,24 @@ func (p *Pack) specFor(r pack.Request) (spec, error) {
 			sp.Image = v
 		case "endpoint":
 			sp.Endpoint = v
-		case "port", "node-port":
+		case optPort, "node-port":
 			n, err := strconv.Atoi(v)
 			if err != nil || n < 1 || n > 65535 {
 				return sp, fmt.Errorf("awspack: option %s=%q: a port is 1 to 65535", k, v)
 			}
-			if k == "port" {
+			if k == optPort {
 				sp.Port = n
 			} else {
 				sp.NodePort = n
 			}
+		case "engines":
+			b, err := strconv.ParseBool(v)
+			if err != nil {
+				return sp, fmt.Errorf("awspack: option engines=%q: true or false", v)
+			}
+			sp.Engines = b
 		default:
-			return sp, fmt.Errorf("awspack: no option %q (image, port, endpoint, node-port)", k)
+			return sp, fmt.Errorf("awspack: no option %q (%s)", k, strings.Join(Options, ", "))
 		}
 	}
 	if sp.Image == "" {
@@ -208,6 +226,12 @@ func (p *Pack) Install(ctx context.Context, s cluster.Session, r pack.Request) (
 	b, err := p.newBackend(ctx, s)
 	if err != nil {
 		return pack.Status{}, err
+	}
+	if _, onDocker := b.(*docker); sp.Engines && !onDocker {
+		return pack.Status{}, errors.New(
+			"awspack: option engines=true runs engines on a Docker session only for now; " +
+				"on Kubernetes, RDS, ElastiCache and MSK engines come with a later release",
+		)
 	}
 	err = b.ensure(ctx, sp)
 	if err != nil {
