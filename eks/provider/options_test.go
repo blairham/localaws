@@ -87,3 +87,21 @@ func TestMountsMustBeAbsolute(t *testing.T) {
 		t.Errorf("got %v, want an *cluster.OptionsError", err)
 	}
 }
+
+// DriverWithImage's image is the default; an image in the options wins.
+func TestDriverWithImage(t *testing.T) {
+	t.Parallel()
+	s := cluster.Settings{Owner: "test", StateDir: t.TempDir()}
+	for _, tc := range []struct{ option, want string }{
+		{"", "registry.example.dev/eks:1.2.3"},
+		{"mine:dev", "mine:dev"},
+	} {
+		p, err := DriverWithImage("registry.example.dev/eks:1.2.3").Open(t.Context(), &Options{Image: tc.option}, s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := p.(*provider).image; got != tc.want { //nolint:forcetypeassert // New's type
+			t.Errorf("option %q: image %q, want %q", tc.option, got, tc.want)
+		}
+	}
+}
