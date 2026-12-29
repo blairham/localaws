@@ -228,11 +228,9 @@ func TestKubeS3Auth(t *testing.T) {
 	}
 	secrets := f.c.CoreV1().Secrets(namespace)
 	s, err := secrets.Get(ctx, s3AuthSecret, metav1.GetOptions{})
+	const identity = `{"identities":[{"name":"localaws","accessKeyId":"test","secretAccessKey":"test","admin":true}]}`
 	if err != nil || len(s.Data) != 1 || s.Labels[labelName] != name ||
-		s.Labels["app.kubernetes.io/managed-by"] != managedBy ||
-		string(
-			s.Data[s3AuthKey],
-		) != `{"identities":[{"name":"localaws","accessKeyId":"test","secretAccessKey":"test","admin":true}]}` {
+		s.Labels["app.kubernetes.io/managed-by"] != managedBy || string(s.Data[s3AuthKey]) != identity {
 		t.Fatalf("Secret %s: %v %+v", s3AuthSecret, err, s)
 	}
 	pod := gatewayPod(ctx, t, f)
