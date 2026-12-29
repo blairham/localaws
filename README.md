@@ -104,6 +104,17 @@ Lambda base images, so a Linux `bootstrap` runs on any host) is the next step (#
 `provided` functions with a Linux `bootstrap` can run, and on a Mac a plain-process gateway needs a `bootstrap`
 built for macOS. The Node.js runtime does not bundle the AWS SDK as Lambda's does: package it with the function.
 
+## EKS-shaped clusters (the eks module)
+
+[kind-aws](https://github.com/blairham/kind-aws) lives on here as a second Go module,
+`github.com/localcloud-io/localcloud-aws/eks` in [`eks/`](eks/): a kind cluster shaped like EKS (node groups with
+EKS's labels, Pod Identity, the ECR and ALB stand-ins, metrics-server) and the data services (stand-ins for RDS,
+ElastiCache, MSK, S3 and STS over real engines), as [cluster-providers](https://github.com/blairham/cluster-providers)
+add-ons that install on any cluster and as a provider (`eks/provider`) that makes the kind cluster itself. Its
+in-cluster processes run from the image `ghcr.io/localcloud-io/localcloud-aws-eks`, released with the gateway. Clusters
+keep kind-aws's in-cluster names (namespace `kind-aws`, its labels and field manager), so a cluster made by kind-aws
+keeps working. [docs/eks](docs/eks/stand-ins.md) describes each stand-in. The kind-aws CLI is not part of it.
+
 ## Pointing tools at it
 
 AWS SDKs and the AWS CLI read `AWS_ENDPOINT_URL` (`eval "$(localaws env)"`). For S3, use path-style addressing.
@@ -119,6 +130,7 @@ AWS SDKs and the AWS CLI read `AWS_ENDPOINT_URL` (`eval "$(localaws env)"`). For
 | [The AWS pack](docs/reference/pack.md) | its options, what it makes on Kubernetes and Docker, and conformance |
 | [The gateway](docs/reference/gateway.md) | the binary's flags, environment and control API |
 | [Console](docs/reference/console.md) | the web console and what each page does |
+| [EKS stand-ins](docs/eks/stand-ins.md) | the eks module's stand-ins (RDS, ElastiCache, MSK, Pod Identity) and its config file |
 | [Runtimes and layout](docs/architecture/runtimes.md) | where the gateway runs, state, and the code layout |
 | [Docs index](docs/README.md) | everything above, by kind |
 

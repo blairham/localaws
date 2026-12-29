@@ -3,7 +3,8 @@ name: Release
 # A release is release-please's: merging its release pull request tags vX.Y.Z
 # and calls this workflow (release-please.yml), which releases through
 # blairham/.github's go-release.yml: GoReleaser pushes the archives and
-# ghcr.io/localcloud-io/localcloud-aws:<version> (amd64 and arm64; see
+# ghcr.io/localcloud-io/localcloud-aws:<version> and the eks image
+# ghcr.io/localcloud-io/localcloud-aws-eks:<version> (amd64 and arm64; see
 # dockers_v2 in .goreleaser.yaml), then it signs checksums.txt keylessly and attests build
 # provenance for the archives and for the image's multi-arch index digest. The
 # notes are the tag's CHANGELOG.md section, which release-please wrote. The
@@ -75,7 +76,7 @@ jobs:
     with:
       tag: ${{ inputs.tag }}
       snapshot: ${{ inputs.dry-run == true }}
-      images: '["ghcr.io/localcloud-io/localcloud-aws"]'
+      images: '["ghcr.io/localcloud-io/localcloud-aws", "ghcr.io/localcloud-io/localcloud-aws-eks"]'
       # No release-app-client-id: there is no Homebrew formula here (localaws
       # is localcloud's alias, in localcloud-io/homebrew-tap), so no tap token.
     secrets:
