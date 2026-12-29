@@ -7,7 +7,9 @@ there is no docker (the release archives carry it, and `make build` gives `dist/
 
 ```
 gateway [-listen :4566] [-services s3,sqs] [-log-format text|json] [-quiet]
-        [-engines none|docker] [-docker-socket /var/run/docker.sock] [-engines-owner name]
+        [-engines none|docker|kube] [-docker-socket /var/run/docker.sock] [-engines-owner name]
+        [-engines-namespace localcloud-aws-engines] [-engines-state-namespace localcloud-aws]
+        [-engines-host-ports 4510-4559] [-engines-node-ports 30510-30559] [-engines-host-address 127.0.0.1]
 gateway version
 ```
 
@@ -19,9 +21,14 @@ gateway version
 | `-services` | every service | comma-separated services to run |
 | `-log-format` | `text` | the request log's format: `text` or `json` |
 | `-quiet` | | log only errors |
-| `-engines` | `none` | where RDS, ElastiCache and MSK run their engines: `none` (creates are refused, saying so) or `docker` |
+| `-engines` | `none` | where RDS, ElastiCache and MSK run their engines: `none` (creates are refused, saying so), `docker`, or `kube` (the gateway's own cluster, from its pod) |
 | `-docker-socket` | `/var/run/docker.sock` | the Docker daemon's unix socket, for `-engines docker` |
 | `-engines-owner` | the host name | the owner label on this gateway's engine containers; two gateways on one daemon need different owners |
+| `-engines-namespace` | `localcloud-aws-engines` | the namespace `-engines kube` runs the engines in |
+| `-engines-state-namespace` | `localcloud-aws` | the namespace `-engines kube` keeps its state Secret in: the gateway's |
+| `-engines-host-ports` | `4510-4559` | the host ports the cluster's node maps to `-engines-node-ports`, one for one |
+| `-engines-node-ports` | `30510-30559` | the NodePorts `-engines kube` gives the engines' endpoints; the same size as the host pool |
+| `-engines-host-address` | `127.0.0.1` | where the host reaches the host ports, in the addresses `-engines kube` reports |
 
 A leading `serve` is accepted and ignored, for scripts written for the old `localaws serve`.
 
@@ -60,6 +67,17 @@ reports, for clients on the Docker host. The resource is `creating` until every 
   everything it made (and its network) when it stops.
 - The engines run on a user-defined network: the gateway's own when it runs in a container on one, else
   `localaws-engines-<hash>`, which the driver makes.
+
+## Engines on Kubernetes
+
+With `-engines kube` the gateway, in its pod, runs the engines in its own cluster through the eks module's services
+stack (`eks/engines`): each RDS instance, ElastiCache cache and MSK cluster is the stand-in a `kind-aws.yml`
+services file would run, in `-engines-namespace`, its AWS names resolving in the cluster through CoreDNS. The
+endpoint the service reports is the AWS name and the engine's port, for in-cluster clients; each endpoint also gets
+a NodePort, which the host reaches on the matching port of the host pool, named in the engine's status. TLS is
+served (Postgres, ElastiCache transit encryption, MSK `TLS` and `TLS_PLAINTEXT`), from cert-manager. The AWS pack
+gives the gateway the identity it needs ([the pack](pack.md#engines-on-kubernetes)); [the driver's
+reference](../eks/engines.md) has the details.
 
 ## HTTP endpoints
 

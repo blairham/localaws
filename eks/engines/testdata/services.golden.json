@@ -1,0 +1,68 @@
+{
+  "name": "",
+  "region": "us-east-1",
+  "rds": [
+    {
+      "endpoint": "users.c0abcdefghij.eu-west-1.rds.amazonaws.com",
+      "engine": "mysql",
+      "version": "8.4.5",
+      "masterUsername": "admin",
+      "masterPassword": "secret-password",
+      "storage": "20Gi",
+      "port": 3306
+    },
+    {
+      "endpoint": "orders.c0abcdefghij.us-east-1.rds.amazonaws.com",
+      "engine": "postgres",
+      "version": "16.9",
+      "dbName": "orders",
+      "masterUsername": "app",
+      "masterPassword": "pa$$w0rd${HOME}",
+      "storage": "30Gi",
+      "port": 5432
+    }
+  ],
+  "elasticache": [
+    {
+      "parameters": {
+        "maxmemory-policy": "allkeys-lru"
+      },
+      "primaryEndpoint": "master.sessions.abc123.use1.cache.amazonaws.com",
+      "readerEndpoint": "replica.sessions.abc123.use1.cache.amazonaws.com",
+      "engine": "valkey",
+      "engineVersion": "8.0",
+      "authToken": "token-with-$-sign-123",
+      "numCacheClusters": 2,
+      "port": 6379,
+      "transitEncryptionEnabled": true
+    },
+    {
+      "primaryEndpoint": "single.abc123.0001.use1.cache.amazonaws.com",
+      "engine": "redis",
+      "engineVersion": "7.1",
+      "numCacheClusters": 1,
+      "port": 6379
+    }
+  ],
+  "msk": [
+    {
+      "configurationInfo": {
+        "serverProperties": "auto.create.topics.enable=true\nnum.partitions=3\n"
+      },
+      "encryptionInfo": {
+        "encryptionInTransit": {
+          "clientBroker": "TLS_PLAINTEXT"
+        }
+      },
+      "clusterName": "events-6f1c2a3b-0000-4000-8000-000000000001-1",
+      "kafkaVersion": "3.9.x",
+      "brokers": [
+        "b-1.events.abc123.c2.kafka.us-east-1.amazonaws.com",
+        "b-2.events.abc123.c2.kafka.us-east-1.amazonaws.com",
+        "b-3.events.abc123.c2.kafka.us-east-1.amazonaws.com"
+      ],
+      "numberOfBrokerNodes": 3
+    }
+  ],
+  "loadBalancer": {}
+}

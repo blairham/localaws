@@ -30,6 +30,7 @@ import (
 type fakeKube struct {
 	c        *fake.Clientset
 	gw       *gateway.Gateway
+	stack    *fakeStack
 	template string
 	starts   int
 	mu       sync.Mutex
@@ -55,9 +56,30 @@ func newFakeKube(t *testing.T) (*kube, *fakeKube) {
 		defer f.mu.Unlock()
 		f.stop()
 	})
-	k := &kube{c: f.c, poll: time.Millisecond}
+	f.stack = &fakeStack{}
+	k := &kube{c: f.c, poll: time.Millisecond, stack: f.stack}
 	k.proxy = f.proxy
 	return k, f
+}
+
+// fakeStack counts what the engines option asked of the eks stack.
+type fakeStack struct {
+	certManagers, uninstalls int
+	mu                       sync.Mutex
+}
+
+func (s *fakeStack) certManager(context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.certManagers++
+	return nil
+}
+
+func (s *fakeStack) uninstall(context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.uninstalls++
+	return nil
 }
 
 func (f *fakeKube) stop() {
@@ -186,18 +208,102 @@ func TestKubeObjects(t *testing.T) {
 	}
 }
 
-// Engines on Kubernetes are a later driver's: the option is refused before
-// anything is made.
-func TestKubeRefusesEngines(t *testing.T) {
+// engines=true on Kubernetes runs the gateway with -engines kube as its own
+// ServiceAccount, bound to namespaced Roles only; turning it off takes the
+// engines and the Roles away.
+func TestKubeEngines(t *testing.T) {
 	t.Parallel()
 	k, f := newFakeKube(t)
 	p := packOn(k)
 	ctx := context.Background()
-	_, err := p.Install(ctx, fakeSession{}, pack.Request{Options: map[string]string{"engines": "true"}})
-	if err == nil || !strings.Contains(err.Error(), "Docker session only") {
-		t.Fatalf("Install = %v", err)
+	// A cluster with kind-aws's add-ons: the stack's lease is there.
+	if _, err := f.c.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{
+		ObjectMeta: metav1.ObjectMeta{Name: kindAWSNamespace},
+	}, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := f.c.AppsV1().Deployments(namespace).Get(ctx, name, metav1.GetOptions{}); err == nil {
-		t.Fatal("a refused install made the gateway")
+	if _, err := p.Install(ctx, fakeSession{}, pack.Request{Options: map[string]string{"engines": "true"}}); err != nil {
+		t.Fatal(err)
+	}
+	pod := gatewayPod(ctx, t, f)
+	if args := strings.Join(pod.Containers[0].Args, " "); !strings.Contains(args, "-engines kube") ||
+		pod.ServiceAccountName != serviceAccount {
+		t.Errorf("the gateway runs %q as %q", args, pod.ServiceAccountName)
+	}
+	if _, err := f.c.CoreV1().Namespaces().Get(ctx, enginesNamespace, metav1.GetOptions{}); err != nil {
+		t.Errorf("the engines' namespace: %v", err)
+	}
+	for _, ns := range []string{enginesNamespace, namespace, kubeSystem, kindAWSNamespace} {
+		role, err := f.c.RbacV1().Roles(ns).Get(ctx, enginesRBAC, metav1.GetOptions{})
+		if err != nil || len(role.Rules) == 0 {
+			t.Errorf("Role in %s: %v", ns, err)
+		}
+		rb, err := f.c.RbacV1().RoleBindings(ns).Get(ctx, enginesRBAC, metav1.GetOptions{})
+		if err != nil || rb.Subjects[0].Name != serviceAccount || rb.Subjects[0].Namespace != namespace {
+			t.Errorf("RoleBinding in %s: %v %+v", ns, err, rb)
+		}
+	}
+	if crb, _ := f.c.RbacV1().ClusterRoleBindings().List(ctx, metav1.ListOptions{}); len(crb.Items) != 0 {
+		t.Errorf("cluster-wide bindings: %+v", crb.Items)
+	}
+	if f.stack.certManagers != 1 {
+		t.Errorf("cert-manager ensured %d times", f.stack.certManagers)
+	}
+	if sp, ok, err := k.installed(ctx); err != nil || !ok || !sp.Engines {
+		t.Errorf("installed = %+v, %t, %v", sp, ok, err)
+	}
+
+	// Off again: the gateway rolls without them, then the engines go.
+	if _, err := p.Install(ctx, fakeSession{}, pack.Request{}); err != nil {
+		t.Fatal(err)
+	}
+	pod = gatewayPod(ctx, t, f)
+	if args := strings.Join(pod.Containers[0].Args, " "); strings.Contains(args, "-engines") ||
+		pod.ServiceAccountName != "" {
+		t.Errorf("after engines=false the gateway runs %q", args)
+	}
+	if f.stack.uninstalls != 1 {
+		t.Errorf("the engines' instance was uninstalled %d times", f.stack.uninstalls)
+	}
+	if _, err := f.c.CoreV1().Namespaces().Get(ctx, enginesNamespace, metav1.GetOptions{}); err == nil {
+		t.Error("the engines' namespace is still there")
+	}
+	for _, ns := range []string{namespace, kubeSystem, kindAWSNamespace} {
+		if _, err := f.c.RbacV1().Roles(ns).Get(ctx, enginesRBAC, metav1.GetOptions{}); err == nil {
+			t.Errorf("the Role in %s is still there", ns)
+		}
+	}
+}
+
+// gatewayPod is the gateway Deployment's pod template.
+func gatewayPod(ctx context.Context, t *testing.T, f *fakeKube) corev1.PodSpec {
+	t.Helper()
+	d, err := f.c.AppsV1().Deployments(namespace).Get(ctx, name, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d.Spec.Template.Spec
+}
+
+// Without kind-aws's namespace there is no lease to take, and no Role for it.
+func TestKubeEnginesWithoutKindAWS(t *testing.T) {
+	t.Parallel()
+	k, f := newFakeKube(t)
+	p := packOn(k)
+	ctx := context.Background()
+	if _, err := p.Install(ctx, fakeSession{}, pack.Request{Options: map[string]string{"engines": "true"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.c.RbacV1().Roles(kindAWSNamespace).Get(ctx, enginesRBAC, metav1.GetOptions{}); err == nil {
+		t.Error("a Role in a namespace that does not exist")
+	}
+	if err := p.Uninstall(ctx, fakeSession{}); err != nil {
+		t.Fatal(err)
+	}
+	if f.stack.uninstalls != 1 {
+		t.Errorf("the engines' instance was uninstalled %d times", f.stack.uninstalls)
+	}
+	if _, err := f.c.RbacV1().Roles(kubeSystem).Get(ctx, enginesRBAC, metav1.GetOptions{}); err == nil {
+		t.Error("the kube-system Role is still there")
 	}
 }

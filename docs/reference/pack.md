@@ -23,7 +23,7 @@ Every option is optional. localcloud passes them from its configuration; the def
 | `port` | `4566` | the host port clients use |
 | `endpoint` | `http://localhost:<port>` | the URL clients use |
 | `node-port` | `30566` | on Kubernetes, the Service's node port, which localcloud maps to the host port |
-| `engines` | `false` | `true` runs RDS, ElastiCache and MSK engines as containers on the session's Docker daemon (Docker sessions only; see below) |
+| `engines` | `false` | `true` runs RDS, ElastiCache and MSK engines: as containers on the session's Docker daemon, or in the Kubernetes cluster (see below) |
 
 An unknown option, a port outside 1 to 65535, an `engines` value that is not a boolean or an unknown service is
 refused before anything is made.
@@ -36,11 +36,41 @@ refused before anything is made.
 
 With `engines: true` on a Docker session the gateway runs with `-engines docker` (see
 [the gateway](gateway.md#engines-on-docker)) on a network named `localcloud-aws` that the pack makes, so RDS,
-ElastiCache and MSK creates start real engines reached at `127.0.0.1`. On a Kubernetes session the option is refused
-for now: the Kubernetes engine driver comes in a later release. Changing `engines` replaces the gateway's container
-(the socket mount can only be set when it is made); a change of services still does not. Uninstall, or turning the
-option off, stops the gateway so it deletes its engines, then removes any container, volume or network its engines
-left.
+ElastiCache and MSK creates start real engines reached at `127.0.0.1`. Changing `engines` replaces the gateway's
+container (the socket mount can only be set when it is made); a change of services still does not. Uninstall, or
+turning the option off, stops the gateway so it deletes its engines, then removes any container, volume or network
+its engines left.
+
+### Engines on Kubernetes
+
+With `engines: true` on a Kubernetes session the gateway runs with `-engines kube`: RDS, ElastiCache and MSK engines
+run in the cluster through the eks module's services stack, in namespace `localcloud-aws-engines`, their AWS names
+resolving in the cluster through CoreDNS, and each endpoint on a NodePort from `30510-30559` for the host port
+`4510-4559` localcloud maps ([how it works](../eks/engines.md)). The pack:
+
+- makes namespace `localcloud-aws-engines` and ServiceAccount `localcloud-aws/gateway`, which the gateway's pod
+  then runs as;
+- installs cert-manager with the session's identity when the cluster serves none (Postgres, ElastiCache transit
+  encryption and MSK's TLS listeners serve certificates from the engines' own CA);
+- binds the gateway to a Role `localcloud-aws-engines` in each namespace below, and to nothing cluster-wide.
+
+| Namespace | Resources | Verbs | Why |
+| --- | --- | --- | --- |
+| `localcloud-aws-engines` | `apps` statefulsets, deployments | get, list, watch, create, update, patch, delete | the engines' workloads (server-side applied; deleted with their engine) |
+| `localcloud-aws-engines` | services, configmaps, secrets, persistentvolumeclaims | the same | the stand-ins' Services and configuration, the stack's state, the engines' volumes, the NodePort Services |
+| `localcloud-aws-engines` | `cert-manager.io` issuers, certificates | the same | the instance's own CA (namespaced Issuers) and each engine's certificate |
+| `localcloud-aws` | secret `localcloud-aws-engines` | get, update | the driver's state: the engines it runs |
+| `localcloud-aws` | secrets | create | creating that Secret (create cannot be limited to a name) |
+| `kube-system` | configmaps `coredns`, `coredns-custom` | get, update | the instance's section of the Corefile (on k3s, its key of `coredns-custom`) |
+| `kube-system` | configmaps | create | `coredns-custom` on a k3s cluster that has none yet |
+| `kube-system` | `apps` deployment `coredns` | get, patch | reading CoreDNS's configuration, and restarting it after a change |
+| `kind-aws` (only when it exists) | `coordination.k8s.io` lease `pod-identity-associations` | get, update, delete | the stack's lease, so an apply never interleaves with kind-aws's own changes |
+| `kind-aws` (only when it exists) | `coordination.k8s.io` leases | create | taking that lease |
+
+Changing `engines` rolls the gateway's pod (its flags and identity change); a change of services still does not.
+Turning the option off, or Uninstall, waits for the gateway to go (it deletes its engines as it stops), then removes
+the engines' instance with the session's identity (its CoreDNS section first), the namespace
+`localcloud-aws-engines`, and the Roles outside `localcloud-aws`. cert-manager is left installed.
 
 ## What it makes
 

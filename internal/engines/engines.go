@@ -45,8 +45,7 @@ type Engines interface {
 // engines with. Services answer it with their own error code.
 var ErrNoDriver = errors.New(
 	"localaws runs database, cache and Kafka engines only with a driver: " +
-		"install the AWS pack on a Kubernetes session with the eks add-on, " +
-		"or on Docker with the pack option engines=true",
+		"install the AWS pack with the option engines=true, on a Kubernetes or a Docker session",
 )
 
 // ErrUnsupported wraps a driver's refusal of a spec it cannot run as asked

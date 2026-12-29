@@ -61,8 +61,26 @@ func TestParseEngines(t *testing.T) {
 	if err != nil || c.engines != "none" || c.dockerSocket != "/var/run/docker.sock" {
 		t.Fatalf("default = %+v, %v", c, err)
 	}
-	if _, perr := parse([]string{"-engines", "kube"}, io.Discard); perr == nil {
-		t.Error("-engines kube accepted")
+	if c.hostPorts.String() != "4510-4559" || c.nodePorts.String() != "30510-30559" ||
+		c.enginesNamespace != "localcloud-aws-engines" || c.enginesStateNamespace != "localcloud-aws" {
+		t.Errorf("the kube driver's defaults = %+v", c)
+	}
+	k, err := parse([]string{
+		"-engines", "kube", "-engines-host-ports", "5000-5009", "-engines-node-ports", "31000-31009",
+		"-engines-namespace", "eng", "-engines-host-address", "192.0.2.1",
+	}, io.Discard)
+	if err != nil || k.engines != "kube" || k.hostPorts.First != 5000 || k.nodePorts.Last != 31009 ||
+		k.enginesNamespace != "eng" || k.enginesHostAddress != "192.0.2.1" {
+		t.Errorf("-engines kube = %+v, %v", k, err)
+	}
+	for _, bad := range [][]string{
+		{"-engines", "podman"},
+		{"-engines", "kube", "-engines-host-ports", "5000-5001"},
+		{"-engines", "kube", "-engines-node-ports", "nope"},
+	} {
+		if _, perr := parse(bad, io.Discard); perr == nil {
+			t.Errorf("parse(%q) accepted", bad)
+		}
 	}
 	t.Setenv("LOCALAWS_ENGINES", "docker")
 	t.Setenv("LOCALAWS_DOCKER_SOCKET", "/tmp/d.sock")

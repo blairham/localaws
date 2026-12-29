@@ -57,7 +57,26 @@
       "hidden": true
     }
   ],
+  "group-pull-request-title-pattern": "chore(${branch}): release ${version}",
   "packages": {
-    ".": {}
-  }
+    ".": {
+      "component": "localcloud-aws"
+    },
+    "eks": {
+      "component": "eks",
+      "include-component-in-tag": true,
+      "tag-separator": "/",
+      "last-release-sha": "be1b1e52593e26e67d188e1786b4c28c9a1ec353"
+    }
+  },
+  "plugins": [
+    {
+      "type": "linked-versions",
+      "groupName": "localcloud-aws",
+      "components": [
+        "localcloud-aws",
+        "eks"
+      ]
+    }
+  ]
 }
