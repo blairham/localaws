@@ -100,6 +100,20 @@ func (d addonDriver) Open(_ context.Context, options any, s cluster.Settings) (a
 	return a, nil
 }
 
+// localaws is the add-on: the pack's Kubernetes backend in its own
+// namespace, everything it makes labeled with its owner.
+type localaws struct {
+	newKube func(ctx context.Context, s cluster.Session) (*kube, error)
+	owner   string
+	opts    AddonOptions
+	poll    time.Duration
+}
+
+var (
+	_ addon.Addon     = (*localaws)(nil)
+	_ addon.Outputter = (*localaws)(nil)
+)
+
 // defaults fills in a's options' defaults and returns what is wrong with
 // them, every problem at once.
 func (a *localaws) defaults() []string {
@@ -141,20 +155,6 @@ func (a *localaws) defaults() []string {
 	a.opts.Services = inOrder(a.opts.Services)
 	return problems
 }
-
-// localaws is the add-on: the pack's Kubernetes backend in its own
-// namespace, everything it makes labeled with its owner.
-type localaws struct {
-	newKube func(ctx context.Context, s cluster.Session) (*kube, error)
-	owner   string
-	opts    AddonOptions
-	poll    time.Duration
-}
-
-var (
-	_ addon.Addon     = (*localaws)(nil)
-	_ addon.Outputter = (*localaws)(nil)
-)
 
 func (*localaws) Name() string { return AddonName }
 

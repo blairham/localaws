@@ -483,9 +483,15 @@ func testEngineValkey(ctx context.Context, t *testing.T, c *elasticache.Client, 
 		addr = a
 		return err == nil, err
 	})
-	if got := redisCommand(ctx, t, addr, "PING"); got != "+PONG" {
-		t.Fatalf("PING %s at %s: %q", primary, addr, got)
-	}
+	// Available is the engine's readiness in the cluster; the host's path
+	// through the NodePort can trail it by a moment.
+	eventually(t, 2*time.Minute, "PING "+primary+" at "+addr, func() (bool, error) {
+		got, err := redisCommand(ctx, addr, "PING")
+		if err != nil {
+			return false, err
+		}
+		return got == "+PONG", fmt.Errorf("answered %q", got)
+	})
 	t.Logf("valkey %s at %s answers PING", primary, addr)
 
 	if _, err := c.DeleteReplicationGroup(ctx, &elasticache.DeleteReplicationGroupInput{
@@ -882,9 +888,16 @@ func testKindAWSProvider(ctx context.Context, t *testing.T, rt *runtime.Runtime,
 	if _, err = cs.CoreV1().Secrets("kind-aws").Get(ctx, "kind-aws-config", metav1.GetOptions{}); err != nil {
 		t.Errorf("the cluster add-ons' record: %v", err)
 	}
-	ready, err := allReady(ctx, cs, "kind-aws")
-	if err != nil || !ready {
-		t.Errorf("kind-aws's workloads ready: %t (%v)", ready, err)
+	// Ensure returns once the add-ons are applied; their pods start after.
+	ready := false
+	for wait := time.Now().Add(5 * time.Minute); !ready && time.Now().Before(wait); time.Sleep(3 * time.Second) {
+		if ready, err = allReady(ctx, cs, "kind-aws"); err != nil {
+			t.Logf("kind-aws's workloads: %v", err)
+		}
+	}
+	if !ready {
+		logNotReady(ctx, t, cs, "kind-aws")
+		t.Errorf("kind-aws's workloads are not ready within 5m")
 	}
 
 	err = env.Down(ctx, runtime.Down{Delete: true})
@@ -929,7 +942,34 @@ func allReady(ctx context.Context, cs kubernetes.Interface, ns string) (bool, er
 	return len(deps.Items)+len(dss.Items) > 0, nil
 }
 
-// eventually polls f every two seconds until it is done or the time is up.
+// logNotReady logs ns's pods that are not ready and its warnings, while the
+// cluster is still there to ask.
+func logNotReady(ctx context.Context, t *testing.T, cs kubernetes.Interface, ns string) {
+	t.Helper()
+	pods, err := cs.CoreV1().Pods(ns).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		t.Logf("pods in %s: %v", ns, err)
+		return
+	}
+	for i := range pods.Items {
+		p := &pods.Items[i]
+		if podReady(p) {
+			continue
+		}
+		t.Logf("pod %s/%s: %s %s", ns, p.Name, p.Status.Phase, p.Status.Message)
+		for _, c := range p.Status.ContainerStatuses {
+			t.Logf("  container %s: ready=%t restarts=%d state=%+v", c.Name, c.Ready, c.RestartCount, c.State)
+		}
+	}
+	evs, err := cs.CoreV1().Events(ns).List(ctx, metav1.ListOptions{FieldSelector: "type=Warning"})
+	if err != nil {
+		return
+	}
+	for _, ev := range evs.Items {
+		t.Logf("warning %s/%s %s: %s", ns, ev.InvolvedObject.Name, ev.Reason, ev.Message)
+	}
+}
+
 // gatewayLogOnFailure logs the gateway's log and the engines' namespace
 // when t fails: the gateway is ready while an engine fails, so the general
 // dump, of pods that are not ready, leaves out why.
@@ -1026,26 +1066,33 @@ func dial(ctx context.Context, t *testing.T, addr string) net.Conn {
 }
 
 // redisCommand sends one command and returns the reply's first line.
-func redisCommand(ctx context.Context, t *testing.T, addr string, args ...string) string {
-	t.Helper()
-	conn := dial(ctx, t, addr)
+func redisCommand(ctx context.Context, addr string, args ...string) (string, error) {
+	var d net.Dialer
+	conn, err := d.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = conn.Close() }() //nolint:errcheck // read is done
+	if err = conn.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		return "", err
+	}
 	cmd := fmt.Sprintf("*%d\r\n", len(args))
 	for _, a := range args {
 		cmd += fmt.Sprintf("$%d\r\n%s\r\n", len(a), a)
 	}
-	if _, err := io.WriteString(conn, cmd); err != nil {
-		t.Fatal(err)
+	if _, err = io.WriteString(conn, cmd); err != nil {
+		return "", err
 	}
 	var line []byte
 	buf := make([]byte, 1)
 	for {
-		if _, err := conn.Read(buf); err != nil {
-			t.Fatal(err)
+		if _, err = conn.Read(buf); err != nil {
+			return "", err
 		}
 		if buf[0] == '\n' {
 			break
 		}
 		line = append(line, buf[0])
 	}
-	return strings.TrimRight(string(line), "\r")
+	return strings.TrimRight(string(line), "\r"), nil
 }
