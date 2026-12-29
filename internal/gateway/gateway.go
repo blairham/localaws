@@ -93,6 +93,9 @@ type Gateway struct {
 
 	console http.Handler
 
+	// s3 is what S3 is made with: a data directory, an authenticator.
+	s3 s3.Options
+
 	mu       sync.RWMutex
 	enabled  map[string]bool // the services running; see Enable and Disable
 	handlers map[string]http.Handler
@@ -112,6 +115,13 @@ func WithEngines(drv engines.Engines) Option {
 	return func(g *Gateway) { g.engines = drv }
 }
 
+// WithS3 makes S3 with o: a data directory to keep objects in across
+// restarts, and an authenticator to require signed, authorized requests.
+// Open, not New, reports a data directory S3 cannot use.
+func WithS3(o s3.Options) Option {
+	return func(g *Gateway) { g.s3 = o }
+}
+
 // New returns a gateway serving the named services (all of them if none are named).
 func New(enabled []string, version string, log *slog.Logger, opts ...Option) *Gateway {
 	g := &Gateway{
@@ -127,8 +137,26 @@ func New(enabled []string, version string, log *slog.Logger, opts ...Option) *Ga
 	for _, s := range enabled {
 		g.enabled[s] = true
 	}
-	g.Reset()
+	g.handlers = map[string]http.Handler{}
+	for name := range g.enabled {
+		g.handlers[name] = g.build(name)
+	}
 	return g
+}
+
+// Open is New for a gateway that must fail to start rather than serve
+// errors: it fails when S3 cannot use its data directory.
+func Open(enabled []string, version string, log *slog.Logger, opts ...Option) (*Gateway, error) {
+	var probe Gateway
+	for _, o := range opts {
+		o(&probe)
+	}
+	if probe.s3.DataDir != "" && (len(enabled) == 0 || slices.Contains(enabled, svcS3)) {
+		if _, err := s3.Open(probe.s3); err != nil {
+			return nil, err
+		}
+	}
+	return New(enabled, version, log, opts...), nil
 }
 
 // Reset discards every service's state.
@@ -136,7 +164,7 @@ func (g *Gateway) Reset() {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	for _, h := range g.handlers {
-		g.release(h)
+		g.discard(h)
 	}
 	g.queue = nil
 	g.handlers = map[string]http.Handler{}
@@ -167,7 +195,7 @@ func (g *Gateway) ResetServices(names ...string) error {
 		}
 	}
 	for _, n := range names {
-		g.release(g.handlers[n])
+		g.discard(g.handlers[n])
 		g.handlers[n] = g.build(n)
 	}
 	return nil
@@ -212,7 +240,14 @@ func (g *Gateway) build(name string) http.Handler {
 		// reset) deletes them.
 		return rds.New(g.engines)
 	case svcS3:
-		return s3.New()
+		svc, err := s3.Open(g.s3)
+		if err != nil {
+			// Open checks the directory before a gateway starts, so this is
+			// the disk failing since; every S3 request then says so.
+			g.log.Error("starting S3", "error", err)
+			return failing{err}
+		}
+		return svc
 	case svcSecretsManager:
 		return secretsmanager.New()
 	case svcSNS:
@@ -264,7 +299,7 @@ func (g *Gateway) Disable(names ...string) error {
 	defer g.mu.Unlock()
 	for _, name := range names {
 		delete(g.enabled, name)
-		g.release(g.handlers[name])
+		g.discard(g.handlers[name])
 		delete(g.handlers, name)
 	}
 	if !g.enabled[svcSQS] && !g.enabled[svcSNS] {
@@ -564,6 +599,32 @@ func (g *Gateway) release(h http.Handler) {
 			g.log.Warn("stopping a service", "error", err)
 		}
 	}
+}
+
+// discard releases a service and deletes what it keeps beyond the process
+// (S3's data directory), for a reset or a disable: the state it discards
+// must not come back with the next gateway. It is called with g.mu held.
+func (g *Gateway) discard(h http.Handler) {
+	g.release(h)
+	if d, ok := h.(interface{ Discard() error }); ok {
+		if err := d.Discard(); err != nil {
+			g.log.Warn("discarding a service's state", "error", err)
+		}
+	}
+}
+
+// failing answers every request with the error a service failed to start with.
+type failing struct{ err error }
+
+func (f failing) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "application/xml")
+	w.WriteHeader(http.StatusInternalServerError)
+	// The status is already sent; a write that fails has no one left to tell.
+	_, _ = fmt.Fprintf( //nolint:errcheck // see above
+		w,
+		`<?xml version="1.0" encoding="UTF-8"?>`+"\n"+`<Error><Code>InternalError</Code><Message>%s</Message></Error>`,
+		awsproto.EscapeXML(f.err.Error()),
+	)
 }
 
 // Close stops what every service started; the gateway serves nothing

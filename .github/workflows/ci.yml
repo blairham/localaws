@@ -139,6 +139,32 @@ jobs:
           if [ -f "$RUNNER_TEMP/gateway.pid" ]; then kill -TERM "$(cat "$RUNNER_TEMP/gateway.pid")" 2>/dev/null || true; fi
           cat "$RUNNER_TEMP/gateway.log" 2>/dev/null || true
 
+  # The S3 parity suite (internal/s3/parity) against both the gateway built
+  # from this tree (a binary on -data-dir with -auth sigv4) and the oracle,
+  # SeaweedFS at the image kind-aws pins, configured as kind-aws configures
+  # it, so every case is proven against both. run.sh fails a run in which no
+  # case, or not the restart case, passed.
+  s3-parity:
+    name: S3 parity
+    needs: changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.changes.outputs.code == 'true'
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: needs.changes.outputs.code == 'true'
+        with:
+          go-version-file: go.mod
+      - name: Against the gateway
+        if: needs.changes.outputs.code == 'true'
+        run: internal/s3/parity/run.sh gateway
+      - name: Against SeaweedFS (the oracle)
+        if: needs.changes.outputs.code == 'true'
+        run: internal/s3/parity/run.sh seaweedfs
+
   # The console's browser tests (web/e2e): a real localaws built from this
   # tree, driven through every service's main flow in Chromium. The steps,
   # not the job, are gated, so the check always reports.
