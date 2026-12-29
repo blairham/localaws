@@ -18,7 +18,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/sns"
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
 
-	"github.com/blairham/localaws/internal/gateway"
+	"github.com/localcloud-io/localcloud-aws/internal/gateway"
 )
 
 // setupWith is setup with only the named services enabled.

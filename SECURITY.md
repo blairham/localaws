@@ -45,8 +45,8 @@ the archives against it:
 VERSION=v0.0.0
 cosign verify-blob \
   --certificate-identity-regexp '^https://github\.com/blairham/\.github/\.github/workflows/go-release\.yml@' \
-  --certificate-github-workflow-repository blairham/localaws \
-  --certificate-github-workflow-sha "$(gh api "repos/blairham/localaws/commits/$VERSION" --jq .sha)" \
+  --certificate-github-workflow-repository localcloud-io/localcloud-aws \
+  --certificate-github-workflow-sha "$(gh api "repos/localcloud-io/localcloud-aws/commits/$VERSION" --jq .sha)" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   --bundle checksums.txt.sigstore.json checksums.txt
 sha256sum --check --ignore-missing checksums.txt
@@ -57,17 +57,17 @@ produced it. It is in GitHub's attestation store and attached to the release as
 `localaws-$VERSION.intoto.jsonl`:
 
 ```sh
-gh attestation verify localaws_Linux_x86_64.tar.gz --repo blairham/localaws \
+gh attestation verify localaws_Linux_x86_64.tar.gz --repo localcloud-io/localcloud-aws \
   --signer-workflow blairham/.github/.github/workflows/go-release.yml
 ```
 
 **Images.** Each published image is signed by digest:
 
 ```sh
-cosign verify "ghcr.io/blairham/localaws:${VERSION#v}" \
+cosign verify "ghcr.io/localcloud-io/localcloud-aws:${VERSION#v}" \
   --certificate-identity-regexp '^https://github\.com/blairham/\.github/\.github/workflows/go-release\.yml@' \
-  --certificate-github-workflow-repository blairham/localaws \
-  --certificate-github-workflow-sha "$(gh api "repos/blairham/localaws/commits/$VERSION" --jq .sha)" \
+  --certificate-github-workflow-repository localcloud-io/localcloud-aws \
+  --certificate-github-workflow-sha "$(gh api "repos/localcloud-io/localcloud-aws/commits/$VERSION" --jq .sha)" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
@@ -75,7 +75,7 @@ It also carries SLSA build provenance, stored in ghcr.io beside it and in the re
 The subject is the multi-arch index, so check it by tag (image tags carry no `v`):
 
 ```sh
-gh attestation verify "oci://ghcr.io/blairham/localaws:${VERSION#v}" \
-  --repo blairham/localaws \
+gh attestation verify "oci://ghcr.io/localcloud-io/localcloud-aws:${VERSION#v}" \
+  --repo localcloud-io/localcloud-aws \
   --signer-workflow blairham/.github/.github/workflows/go-release.yml
 ```

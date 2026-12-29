@@ -32,4 +32,4 @@ Every key is optional. A flag or its environment variable wins over the file, an
 for services. An unknown key is an error naming the file, so a typo is not silently ignored.
 
 `cluster:` is read by `start` only: `stop` and `logs` still look for `localaws` unless given `-cluster` or
-`LOCALAWS_CLUSTER` ([#48](https://github.com/blairham/localaws/issues/48)).
+`LOCALAWS_CLUSTER` ([#48](https://github.com/localcloud-io/localcloud-aws/issues/48)).

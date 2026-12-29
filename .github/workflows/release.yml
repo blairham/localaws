@@ -3,8 +3,8 @@ name: Release
 # A release is release-please's: merging its release pull request tags vX.Y.Z
 # and calls this workflow (release-please.yml), which releases through
 # blairham/.github's go-release.yml: GoReleaser pushes the archives and
-# ghcr.io/blairham/localaws:<version> (amd64 and arm64; see dockers_v2 in
-# .goreleaser.yaml) and the Homebrew formula with its bottles, then it signs checksums.txt keylessly and attests build
+# ghcr.io/localcloud-io/localcloud-aws:<version> (amd64 and arm64; see
+# dockers_v2 in .goreleaser.yaml), then it signs checksums.txt keylessly and attests build
 # provenance for the archives and for the image's multi-arch index digest. The
 # notes are the tag's CHANGELOG.md section, which release-please wrote. The
 # signing identity is go-release.yml itself; SECURITY.md shows how to verify it.
@@ -66,21 +66,19 @@ jobs:
     needs: version
     permissions:
       contents: write # the GitHub release and its assets
-      packages: write # the image and the Homebrew bottles on ghcr.io; GITHUB_TOKEN writes them
+      packages: write # the image on ghcr.io; GITHUB_TOKEN writes it
       # Keyless cosign and the provenance attestations both sign with the
       # workflow's OIDC identity.
       id-token: write
       attestations: write # store the provenance in the repository's attestations
-    uses: blairham/.github/.github/workflows/go-release.yml@10eff65943f5075034d18027d0ee45f82596aa44 # v0.0.10
+    uses: blairham/.github/.github/workflows/go-release.yml@d066b603f0a37a4b7b1b44cf977a19dc04ba4a0f # v0.0.11
     with:
       tag: ${{ inputs.tag }}
       snapshot: ${{ inputs.dry-run == true }}
-      images: '["ghcr.io/blairham/localaws"]'
-      # The formula is pushed with a token minted from the release app
-      # (the one release-please uses), for blairham/homebrew-tap alone.
-      release-app-client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+      images: '["ghcr.io/localcloud-io/localcloud-aws"]'
+      # No release-app-client-id: there is no Homebrew formula here (localaws
+      # is localcloud's alias, in localcloud-io/homebrew-tap), so no tap token.
     secrets:
-      RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
       MACOS_SIGN_P12: ${{ secrets.MACOS_SIGN_P12 }}
       MACOS_SIGN_PASSWORD: ${{ secrets.MACOS_SIGN_PASSWORD }}
       MACOS_NOTARY_ISSUER_ID: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}

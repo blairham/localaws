@@ -12,7 +12,7 @@ waits until the gateway answers. It needs docker, but neither the `kind` nor the
 library and kubectl runs inside the node. The cluster's kubeconfig is written to
 `~/.local/state/localaws/kubeconfig-localaws` and `~/.kube/config` is never touched, so your current context stays
 where it was. The image is `localaws:<version>` when `make image` built it here (it is loaded into the cluster, and
-re-running `start` after a rebuild rolls the pod), else `ghcr.io/blairham/localaws:<version>`. `stop` deletes the
+re-running `start` after a rebuild rolls the pod), else `ghcr.io/localcloud-io/localcloud-aws:<version>`. `stop` deletes the
 cluster. kind fixes port mappings when it creates a cluster, so changing `-listen` needs a `stop` first.
 
 **process** (`-runtime=process`). The server runs on this machine, in the foreground or with `-d` in the

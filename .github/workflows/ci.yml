@@ -28,18 +28,18 @@ jobs:
   # real AWS SDK for Go.
   ci:
     name: CI
-    uses: blairham/.github/.github/workflows/go-ci.yml@10eff65943f5075034d18027d0ee45f82596aa44 # v0.0.10
+    uses: blairham/.github/.github/workflows/go-ci.yml@d066b603f0a37a4b7b1b44cf977a19dc04ba4a0f # v0.0.11
 
   changes:
     name: Changes
-    uses: blairham/.github/.github/workflows/go-changes.yml@10eff65943f5075034d18027d0ee45f82596aa44 # v0.0.10
+    uses: blairham/.github/.github/workflows/go-changes.yml@d066b603f0a37a4b7b1b44cf977a19dc04ba4a0f # v0.0.11
 
   # localaws also ships as an image (docker run -p 4566:4566), so a Dockerfile
   # that stopped building is a broken release even with green tests.
   image:
     name: Image
     needs: changes
-    uses: blairham/.github/.github/workflows/go-image.yml@10eff65943f5075034d18027d0ee45f82596aa44 # v0.0.10
+    uses: blairham/.github/.github/workflows/go-image.yml@d066b603f0a37a4b7b1b44cf977a19dc04ba4a0f # v0.0.11
     with:
       run: ${{ needs.changes.outputs.code == 'true' }}
 

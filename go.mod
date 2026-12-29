@@ -1,4 +1,4 @@
-module github.com/blairham/localaws
+module github.com/localcloud-io/localcloud-aws
 
 go 1.27.5
 

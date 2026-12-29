@@ -12,8 +12,8 @@ make build image      # dist/localaws, and the image localaws:<version> that sta
 export PATH="$PWD/dist:$PATH"
 ```
 
-Once a release is out, `brew install blairham/tap/localaws` installs it instead, and `start` pulls the image of its
-own version from `ghcr.io/blairham/localaws` when this machine has none (see [Install](../README.md#install)).
+Once a release is out, `brew install localcloud-io/tap/localaws` installs it instead, and `start` pulls the image of its
+own version from `ghcr.io/localcloud-io/localcloud-aws` when this machine has none (see [Install](../README.md#install)).
 
 ## 2. Start it
 

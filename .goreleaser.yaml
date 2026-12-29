@@ -57,7 +57,7 @@ notarize:
         wait: true
 
 # The image `localaws start` pulls when this machine has none:
-# ghcr.io/blairham/localaws:<version>, the same binary as the archives.
+# ghcr.io/localcloud-io/localcloud-aws:<version>, the same binary as the archives.
 #
 # dockers_v2 traps (measured on blairham/sh): --snapshot builds per-arch and
 # never the index, so verify against a real registry; the release workflow
@@ -68,7 +68,7 @@ dockers_v2:
     ids:
       - localaws
     images:
-      - ghcr.io/blairham/localaws
+      - ghcr.io/localcloud-io/localcloud-aws
     dockerfile: Dockerfile
     flags:
       - --target=release
@@ -83,36 +83,17 @@ dockers_v2:
     labels:
       org.opencontainers.image.title: localaws
       org.opencontainers.image.description: AWS APIs on one port, in memory, for tests and local development
-      org.opencontainers.image.url: https://github.com/blairham/localaws
-      org.opencontainers.image.source: https://github.com/blairham/localaws
+      org.opencontainers.image.url: https://github.com/localcloud-io/localcloud-aws
+      org.opencontainers.image.source: https://github.com/localcloud-io/localcloud-aws
       org.opencontainers.image.licenses: Apache-2.0
       org.opencontainers.image.version: "{{ .Version }}"
       org.opencontainers.image.revision: "{{ .FullCommit }}"
       org.opencontainers.image.created: "{{ .Date }}"
 
-# The Homebrew formula, built from source with a bottle per platform.
-# homebrew_bottles comes from blairham/goreleaser, whose release go-release.yml
-# runs by default; official GoReleaser rejects this key. The token is minted
-# from the release app by go-release.yml.
-homebrew_bottles:
-  - name: localaws
-    ids:
-      - localaws
-    repository:
-      owner: blairham
-      name: homebrew-tap
-      token: "{{ .Env.HOMEBREW_TAP_TOKEN }}"
-    homepage: https://github.com/blairham/localaws
-    description: AWS APIs on one port, in memory, for tests and local development
-    license: Apache-2.0
-    # A prerelease does not move the formula.
-    skip_upload: auto
-    bottles:
-      github_packages: blairham/localaws
-    test: |
-      system "#{bin}/localaws", "version"
+# No Homebrew formula: localaws is installed as an alias of localcloud, from
+# localcloud-io/homebrew-tap, and runs this repository's pack.
 
-# The tarball the formula's `url` points at, for building from source.
+# The source tarball, for building from source.
 source:
   enabled: true
 
@@ -177,4 +158,4 @@ release:
   prerelease: auto
   mode: replace
   footer: |
-    **Full Changelog**: https://github.com/blairham/localaws/compare/{{ .PreviousTag }}...{{ .Tag }}
+    **Full Changelog**: https://github.com/localcloud-io/localcloud-aws/compare/{{ .PreviousTag }}...{{ .Tag }}

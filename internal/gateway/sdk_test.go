@@ -43,7 +43,7 @@ import (
 	"github.com/aws/smithy-go"
 	"github.com/aws/smithy-go/logging"
 
-	"github.com/blairham/localaws/internal/gateway"
+	"github.com/localcloud-io/localcloud-aws/internal/gateway"
 )
 
 func setup(t *testing.T) (aws.Config, string) {

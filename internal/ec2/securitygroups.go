@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strconv"
 
-	"github.com/blairham/localaws/internal/awsproto"
+	"github.com/localcloud-io/localcloud-aws/internal/awsproto"
 )
 
 const (

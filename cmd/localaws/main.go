@@ -26,7 +26,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/blairham/localaws/internal/gateway"
+	"github.com/localcloud-io/localcloud-aws/internal/gateway"
 )
 
 // Version is set at build time.

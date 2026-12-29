@@ -1,5 +1,5 @@
 blank_issues_enabled: true
 contact_links:
   - name: Report a vulnerability
-    url: https://github.com/blairham/localaws/security/advisories/new
+    url: https://github.com/localcloud-io/localcloud-aws/security/advisories/new
     about: Privately, please.

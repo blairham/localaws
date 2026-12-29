@@ -17,14 +17,14 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/blairham/localaws/internal/kindrt"
+	"github.com/localcloud-io/localcloud-aws/internal/kindrt"
 )
 
 const (
 	runtimeKind    = "kind"
 	runtimeProcess = "process"
 	// releaseImage is where releases publish the image.
-	releaseImage = "ghcr.io/blairham/localaws"
+	releaseImage = "ghcr.io/localcloud-io/localcloud-aws"
 )
 
 func runStart(args []string) error {

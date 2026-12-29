@@ -21,8 +21,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/blairham/localaws/internal/awsproto"
-	"github.com/blairham/localaws/internal/eventpattern"
+	"github.com/localcloud-io/localcloud-aws/internal/awsproto"
+	"github.com/localcloud-io/localcloud-aws/internal/eventpattern"
 )
 
 const (

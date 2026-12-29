@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/blairham/localaws/internal/awsproto"
+	"github.com/localcloud-io/localcloud-aws/internal/awsproto"
 )
 
 // principal is what users, groups and roles share: the policies on them.

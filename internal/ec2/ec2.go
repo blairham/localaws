@@ -25,7 +25,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/blairham/localaws/internal/awsproto"
+	"github.com/localcloud-io/localcloud-aws/internal/awsproto"
 )
 
 const xmlns = "http://ec2.amazonaws.com/doc/2016-11-15/"

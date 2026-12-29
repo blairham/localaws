@@ -26,7 +26,7 @@ localaws version            print the version
 | `-listen` | `:4566` | the address to publish on |
 | `-services` | a `.localaws.yaml`'s, else every service | comma-separated services to run |
 | `-cluster` | `localaws` | with `-runtime=kind`, the kind cluster to run in |
-| `-image` | `localaws:<version>` when built here, else `ghcr.io/blairham/localaws` | with `-runtime=kind`, the image to run |
+| `-image` | `localaws:<version>` when built here, else `ghcr.io/localcloud-io/localcloud-aws` | with `-runtime=kind`, the image to run |
 | `-d` | | with `-runtime=process`, run in the background (kind always does) |
 | `-log-format` | `text` | the request log's format: `text` or `json` |
 | `-quiet` | | log only errors |
