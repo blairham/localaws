@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/blairham/localaws/internal/awsproto"
+	"github.com/localcloud-io/localcloud-aws/internal/awsproto"
 )
 
 // call runs an operation the way the gateway would, at the clock's time.

@@ -22,7 +22,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/lambda"
 	lambdatypes "github.com/aws/aws-sdk-go-v2/service/lambda/types"
 
-	"github.com/blairham/localaws/internal/gateway"
+	"github.com/localcloud-io/localcloud-aws/internal/gateway"
 )
 
 const testRole = "arn:aws:iam::000000000000:role/lambda-test"

@@ -18,8 +18,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/blairham/localaws/internal/awsproto"
-	"github.com/blairham/localaws/internal/sqs"
+	"github.com/localcloud-io/localcloud-aws/internal/awsproto"
+	"github.com/localcloud-io/localcloud-aws/internal/sqs"
 )
 
 // Service is the SNS emulator.

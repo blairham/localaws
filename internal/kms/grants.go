@@ -11,7 +11,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/blairham/localaws/internal/awsproto"
+	"github.com/localcloud-io/localcloud-aws/internal/awsproto"
 )
 
 // grantOperations are the operations a grant may allow.

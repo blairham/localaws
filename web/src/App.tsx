@@ -106,7 +106,7 @@ export function App() {
               items: [
                 { id: "theme", text: dark ? "Light mode" : "Dark mode" },
                 { id: "reset", text: "Reset all state" },
-                { id: "github", text: "localaws on GitHub", href: "https://github.com/blairham/localaws", external: true },
+                { id: "github", text: "localaws on GitHub", href: "https://github.com/localcloud-io/localcloud-aws", external: true },
               ],
               onItemClick: (e) => {
                 if (e.detail.id === "theme") setDark(!dark);
@@ -227,7 +227,7 @@ function Footer() {
       </Box>
       <Box fontSize="body-s" color="text-body-secondary">
         localaws: AWS APIs, emulated locally. Not affiliated with Amazon Web Services.{" "}
-        <Link href="https://github.com/blairham/localaws" external fontSize="body-s">
+        <Link href="https://github.com/localcloud-io/localcloud-aws" external fontSize="body-s">
           GitHub
         </Link>
       </Box>

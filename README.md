@@ -1,10 +1,10 @@
 # localaws
 
-[![CI](https://github.com/blairham/localaws/actions/workflows/ci.yml/badge.svg)](https://github.com/blairham/localaws/actions/workflows/ci.yml)
-[![CodeQL](https://github.com/blairham/localaws/actions/workflows/codeql.yml/badge.svg)](https://github.com/blairham/localaws/actions/workflows/codeql.yml)
-[![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/blairham/localaws/badge)](https://scorecard.dev/viewer/?uri=github.com/blairham/localaws)
-[![Go Reference](https://pkg.go.dev/badge/github.com/blairham/localaws/cmd/localaws.svg)](https://pkg.go.dev/github.com/blairham/localaws/cmd/localaws)
-[![Go version](https://img.shields.io/github/go-mod/go-version/blairham/localaws)](go.mod)
+[![CI](https://github.com/localcloud-io/localcloud-aws/actions/workflows/ci.yml/badge.svg)](https://github.com/localcloud-io/localcloud-aws/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/localcloud-io/localcloud-aws/actions/workflows/codeql.yml/badge.svg)](https://github.com/localcloud-io/localcloud-aws/actions/workflows/codeql.yml)
+[![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/localcloud-io/localcloud-aws/badge)](https://scorecard.dev/viewer/?uri=github.com/localcloud-io/localcloud-aws)
+[![Go Reference](https://pkg.go.dev/badge/github.com/localcloud-io/localcloud-aws/cmd/localaws.svg)](https://pkg.go.dev/github.com/localcloud-io/localcloud-aws/cmd/localaws)
+[![Go version](https://img.shields.io/github/go-mod/go-version/localcloud-io/localcloud-aws)](go.mod)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
 **localaws** is AWS on your machine, on one port. It runs the AWS services applications use in a
@@ -45,7 +45,7 @@ Every operation each service answers is in [Services](docs/reference/services.md
 ## Quick start
 
 ```sh
-brew install blairham/tap/localaws
+brew install localcloud-io/tap/localaws
 localaws start                   # creates kind cluster "localaws", runs the gateway in it, publishes :4566
 eval "$(localaws env)"           # AWS_ENDPOINT_URL=http://localhost:4566, test credentials, us-east-1
 
@@ -58,11 +58,12 @@ aws dynamodb list-tables
 
 ## Install
 
-- **Homebrew:** `brew install blairham/tap/localaws` (a bottle for macOS and Linux, or built from source).
+- **Homebrew:** `brew install localcloud-io/tap/localaws`, which installs [localcloud](https://github.com/localcloud-io/localcloud)
+  with `localaws` as its alias (a bottle for macOS and Linux, or built from source).
 - **Release archives:** linux and darwin, amd64 and arm64, on the
-  [releases page](https://github.com/blairham/localaws/releases), with a signed `checksums.txt`
+  [releases page](https://github.com/localcloud-io/localcloud-aws/releases), with a signed `checksums.txt`
   ([SECURITY.md](SECURITY.md) shows how to verify it).
-- **Image:** `docker run -p 4566:4566 ghcr.io/blairham/localaws`. `localaws start` pulls the image of its own
+- **Image:** `docker run -p 4566:4566 ghcr.io/localcloud-io/localcloud-aws`. `localaws start` pulls the image of its own
   version from there when this machine has none.
 - **From source:** `make build image` gives `dist/localaws` and the `localaws:<version>` image, which `start`
   prefers over the published one.
@@ -133,12 +134,12 @@ AWS SDKs and the AWS CLI read `AWS_ENDPOINT_URL` (`eval "$(localaws env)"`). For
   service.
 - **Lambda:** functions run as child processes only, not yet as pods in the kind cluster; no versions, aliases,
   layers, function URLs, image packages or event source mappings
-  ([#24](https://github.com/blairham/localaws/issues/24)).
-- **Services not here yet** ([#5](https://github.com/blairham/localaws/issues/5)): ECR next, then the rest of AWS;
+  ([#24](https://github.com/localcloud-io/localcloud-aws/issues/24)).
+- **Services not here yet** ([#5](https://github.com/localcloud-io/localcloud-aws/issues/5)): ECR next, then the rest of AWS;
   RDS, ElastiCache and MSK control planes are to come from kind-aws
-  ([#6](https://github.com/blairham/localaws/issues/6)).
+  ([#6](https://github.com/localcloud-io/localcloud-aws/issues/6)).
 - **The user config's `cluster:`** is read by `start` only; `stop` and `logs` need `-cluster` or `LOCALAWS_CLUSTER`
-  ([#48](https://github.com/blairham/localaws/issues/48)).
+  ([#48](https://github.com/localcloud-io/localcloud-aws/issues/48)).
 
 ## Tests
 

@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"sort"
 
-	"github.com/blairham/localaws/internal/awsproto"
+	"github.com/localcloud-io/localcloud-aws/internal/awsproto"
 )
 
 // tagStream sets tags on a stream. It is called with s.mu held.

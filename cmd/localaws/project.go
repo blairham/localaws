@@ -19,7 +19,7 @@ import (
 
 	"sigs.k8s.io/yaml"
 
-	"github.com/blairham/localaws/internal/gateway"
+	"github.com/localcloud-io/localcloud-aws/internal/gateway"
 )
 
 // projectFile is the per-project configuration localaws start reads,

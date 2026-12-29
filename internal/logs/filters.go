@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/blairham/localaws/internal/awsproto"
+	"github.com/localcloud-io/localcloud-aws/internal/awsproto"
 )
 
 // Metric and subscription filters are stored and listed, with their

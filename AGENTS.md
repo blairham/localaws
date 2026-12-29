@@ -6,7 +6,7 @@ Guidance for AI coding agents working in this repository. `CLAUDE.md` imports th
 
 **localaws** runs AWS services on one port (4566), in memory, for tests and local development, as LocalStack does, but in a kind cluster rather than a bare container, for portability. Point any AWS SDK, the AWS CLI or Terraform at `http://localhost:4566`.
 
-- Module path: `github.com/blairham/localaws`, Go 1.27 (pinned in `.tool-versions`; move it and `go.mod`'s `go` directive together).
+- Module path: `github.com/localcloud-io/localcloud-aws`, Go 1.27 (pinned in `.tool-versions`; move it and `go.mod`'s `go` directive together).
 - The **server** (`internal/gateway` and the services under it) is **stdlib only**; `go list -deps ./internal/gateway` must show no k8s or kind package. Only the CLI's kind runtime (`internal/kindrt`) imports `sigs.k8s.io/kind`. The AWS SDK is a test dependency: the SDK tests are what prove the wire format.
 - Coverage grows by hand-writing services in priority order (decided 2026-12-25), not by generating them from the Smithy models. The kind-aws `addons/awsapi` gateway (RDS, ElastiCache, MSK control planes over real engines) is to be folded in here.
 - The kind runtime never writes `~/.kube/config`: its kubeconfig lives in localaws's state directory. Keep it that way: kind's default switches the user's current context.
@@ -73,7 +73,8 @@ Services run only when enabled (`-services`, `LOCALAWS_SERVICES`, a project's `.
   commits. CONTRIBUTING.md has the details a contributor needs.
 - The baseline's synced files (`.golangci.yml`, `.pre-commit-config.yaml`, `.gitleaks.toml`, `.yamllint.yml`,
   `.editorconfig`, `.github/renovate.json5`, `.github/CODEOWNERS`, the Scorecard and CodeQL workflows) are
-  rendered by `blairham/.github`'s `make sync REPO=localaws`; never hand-edit them.
+  rendered by `blairham/.github`'s `baseline sync -repo localcloud-aws -overrides <localcloud-io/.github>/overrides`;
+  never hand-edit them. localcloud-io/.github's `repos.yml` lists this repository for the weekly drift check.
 
 ## CI/CD
 
@@ -84,11 +85,12 @@ Services run only when enabled (`-services`, `LOCALAWS_SERVICES`, a project's `.
 - Releases are release-please's (`release-please.yml`): merging its `chore(main): release X.Y.Z` pull
   request tags and calls `release.yml`, which runs `go-release.yml` with GoReleaser (`.goreleaser.yaml`):
   linux and darwin archives, a signed `checksums.txt` and provenance, the image
-  `ghcr.io/blairham/localaws:<version>` from the Dockerfile's `release` stage (the one `localaws start`
-  pulls when this machine has none), and a bottled Homebrew formula in `blairham/homebrew-tap`. The first
-  release is `v0.0.0`.
+  `ghcr.io/localcloud-io/localcloud-aws:<version>` from the Dockerfile's `release` stage (the one `localaws start`
+  pulls when this machine has none). No Homebrew formula: `localaws` is localcloud's alias, in
+  `localcloud-io/homebrew-tap`. The first release is `v0.0.0`.
 - The repository needs the same settings as the other release-please repos: the `RELEASE_APP_CLIENT_ID`
-  variable, the `RELEASE_APP_PRIVATE_KEY` secret, private vulnerability reporting, and a `main` ruleset
+  variable and the `RELEASE_APP_PRIVATE_KEY` secret of the org's own `localcloud-release` App (never an App
+  of a personal account), private vulnerability reporting, and a `main` ruleset
   requiring the CI, Image, CodeQL and PR title checks.
 
 ## Testing
