@@ -146,7 +146,7 @@ func invalidState(format string, args ...any) error {
 
 // engineError is a driver's error as RDS answers it.
 func engineError(err error) error {
-	if errors.Is(err, engines.ErrNoDriver) {
+	if errors.Is(err, engines.ErrNoDriver) || errors.Is(err, engines.ErrUnsupported) {
 		return invalidCombination("%v", err)
 	}
 	return awsproto.Errorf(http.StatusInternalServerError, "InternalFailure", "the engine: %v", err)

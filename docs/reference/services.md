@@ -23,5 +23,10 @@ What each service answers today. Every operation listed is driven by the real AW
 | **SSM Parameter Store** | String, StringList, SecureString; versions and `name:N` selectors; history; GetParametersByPath (recursive, paginated); describe with filters; tags |
 | **STS** | GetCallerIdentity, AssumeRole, AssumeRoleWithWebIdentity, GetSessionToken (fake credentials, remembered by GetCallerIdentity) |
 
+RDS, ElastiCache and MSK run their engines through the gateway's engine driver. On Docker it is opt-in (the pack's
+`engines: true`, the gateway's `-engines docker`; root-equivalent access to the Docker host, off by default): engines
+are containers reached at `127.0.0.1`, plaintext only, so ElastiCache transit encryption and MSK `TLS` or
+`TLS_PLAINTEXT` client traffic are refused there. [The gateway](gateway.md#engines-on-docker) has the details.
+
 Every resource lives in account `000000000000`, in the region the request is signed for. Credentials are never
 checked. State is in memory: it is gone when localaws stops, or on `localaws reset`.

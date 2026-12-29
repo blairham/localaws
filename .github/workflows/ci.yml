@@ -78,6 +78,67 @@ jobs:
               || { echo "::error::conformance did not run in mode $mode"; exit 1; }
           done
 
+  # The Docker engine driver for real: the gateway built from this tree with
+  # -engines docker on the runner's daemon, driven by the AWS SDK for Go
+  # through an RDS Postgres instance (startup handshake), an ElastiCache
+  # Valkey primary and replica (PING, a replicated write) and a three-broker
+  # MSK cluster (a record produced and consumed), each deleted. It fails
+  # unless all three cases ran and nothing carries the owner's label after.
+  engines:
+    name: Engines (docker)
+    needs: changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      OWNER: ci-engines
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.changes.outputs.code == 'true'
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: needs.changes.outputs.code == 'true'
+        with:
+          go-version-file: go.mod
+      - name: Engines on Docker
+        if: needs.changes.outputs.code == 'true'
+        run: |
+          set -euo pipefail
+          go build -o "$RUNNER_TEMP/gateway" ./cmd/gateway
+          "$RUNNER_TEMP/gateway" -listen 127.0.0.1:4566 -services rds,elasticache,kafka \
+            -engines docker -engines-owner "$OWNER" >"$RUNNER_TEMP/gateway.log" 2>&1 &
+          pid=$!
+          echo "$pid" >"$RUNNER_TEMP/gateway.pid"
+          for _ in $(seq 60); do
+            curl -fsS http://127.0.0.1:4566/_localaws/health >/dev/null 2>&1 && break
+            sleep 1
+          done
+          LOCALAWS_E2E_ENDPOINT=http://127.0.0.1:4566 go test -tags enginese2e -count=1 -v -timeout 25m \
+            -run '^TestEngines$' ./internal/engines/docker/ 2>&1 | tee "$RUNNER_TEMP/engines.log"
+          for c in rds-postgres elasticache-valkey msk-kafka; do
+            grep -q -- "--- PASS: TestEngines/$c" "$RUNNER_TEMP/engines.log" \
+              || { echo "::error::engine case $c did not run"; exit 1; }
+          done
+          label="label=io.localcloud.aws.engine.owner=$OWNER"
+          if [ -n "$(docker ps -aq --filter "$label")" ] || [ -n "$(docker volume ls -q --filter "$label")" ]; then
+            echo "::error::containers or volumes with the owner label remain after every delete"
+            docker ps -a --filter "$label"
+            docker volume ls --filter "$label"
+            exit 1
+          fi
+          kill -TERM "$pid"
+          wait "$pid" || true
+          if [ -n "$(docker network ls -q --filter "$label")" ]; then
+            echo "::error::the driver's network remains after the gateway stopped"
+            docker network ls --filter "$label"
+            exit 1
+          fi
+      - name: Gateway log
+        if: always() && needs.changes.outputs.code == 'true'
+        run: |
+          if [ -f "$RUNNER_TEMP/gateway.pid" ]; then kill -TERM "$(cat "$RUNNER_TEMP/gateway.pid")" 2>/dev/null || true; fi
+          cat "$RUNNER_TEMP/gateway.log" 2>/dev/null || true
+
   # The console's browser tests (web/e2e): a real localaws built from this
   # tree, driven through every service's main flow in Chromium. The steps,
   # not the job, are gated, so the check always reports.

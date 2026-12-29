@@ -152,9 +152,11 @@ The commands and their configuration are [localcloud](https://github.com/localcl
   aliases, layers, function URLs, image packages or event source mappings
   ([#24](https://github.com/localcloud-io/localcloud-aws/issues/24)).
 - **Services not here yet** ([#5](https://github.com/localcloud-io/localcloud-aws/issues/5)): ECR next, then the rest of AWS.
-- **RDS, ElastiCache and MSK engines** need a driver (Kubernetes or Docker), which is not wired in yet: today the
-  control planes answer and their creates say so
-  ([#6](https://github.com/localcloud-io/localcloud-aws/issues/6)).
+- **RDS, ElastiCache and MSK engines** need a driver. On Docker, the pack option `engines: true` (the gateway's
+  `-engines docker`) runs them as containers; it is off by default because it gives the gateway the Docker socket,
+  root-equivalent access to the Docker host ([the gateway](docs/reference/gateway.md#engines-on-docker)). Docker
+  engines serve plaintext only. On Kubernetes there is no driver yet: the control planes answer and their creates
+  say so ([#6](https://github.com/localcloud-io/localcloud-aws/issues/6)).
 - **A restarted pod** runs the services it was first installed with until the next `localaws start`: changing
   services is a runtime change, which does not roll the pod.
 

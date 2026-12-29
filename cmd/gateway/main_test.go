@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -50,6 +51,36 @@ func TestParseReadsTheEnvironment(t *testing.T) {
 	}
 	if got, _ := c.enabled(); c.listen != "127.0.0.1:9" || len(got) != 1 || got[0] != "sqs" {
 		t.Errorf("config = %+v, enabled %v", c, got)
+	}
+}
+
+func TestParseEngines(t *testing.T) {
+	t.Setenv("LOCALAWS_ENGINES", "")
+	t.Setenv("LOCALAWS_DOCKER_SOCKET", "")
+	c, err := parse(nil, io.Discard)
+	if err != nil || c.engines != "none" || c.dockerSocket != "/var/run/docker.sock" {
+		t.Fatalf("default = %+v, %v", c, err)
+	}
+	if _, perr := parse([]string{"-engines", "kube"}, io.Discard); perr == nil {
+		t.Error("-engines kube accepted")
+	}
+	t.Setenv("LOCALAWS_ENGINES", "docker")
+	t.Setenv("LOCALAWS_DOCKER_SOCKET", "/tmp/d.sock")
+	c, err = parse([]string{"-engines-owner", "gw1"}, io.Discard)
+	if err != nil || c.engines != "docker" || c.dockerSocket != "/tmp/d.sock" || c.enginesOwner != "gw1" {
+		t.Fatalf("from the environment = %+v, %v", c, err)
+	}
+}
+
+// With -engines docker and no daemon, the gateway does not start: it says
+// where it looked.
+func TestServeEnginesNeedsTheDaemon(t *testing.T) {
+	sock := filepath.Join(t.TempDir(), "none.sock")
+	err := serve(t.Context(), config{
+		listen: "127.0.0.1:0", logFormat: "text", quiet: true, engines: "docker", dockerSocket: sock,
+	}, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), sock) {
+		t.Fatalf("serve = %v", err)
 	}
 }
 

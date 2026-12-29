@@ -31,6 +31,18 @@ const (
 	labelEndpoint = "io.localcloud.aws.endpoint"
 	labelServices = "io.localcloud.aws.services"
 	labelPort     = "io.localcloud.aws.port"
+	labelEngines  = "io.localcloud.aws.engines"
+)
+
+// With option engines=true the gateway runs RDS, ElastiCache and MSK
+// engines on the session's daemon: the daemon's socket is mounted into
+// its container (root-equivalent access to the Docker host, so it is off
+// by default) and it runs as root there to use it. enginesOwner is the
+// owner label on the engines it makes, which Uninstall sweeps.
+const (
+	daemonSocket   = "/var/run/docker.sock"
+	enginesOwner   = "localcloud-aws"
+	engineOwnerKey = "io.localcloud.aws.engine.owner"
 )
 
 // dockerAPI is the Docker Engine API version the pack speaks: Docker 20.10
@@ -177,8 +189,10 @@ func (d *docker) ensure(ctx context.Context, sp spec) error {
 	case err != nil:
 		return err
 	case c.Config.Image != sp.Image || c.Config.Labels[labelPort] != strconv.Itoa(sp.Port) ||
-		c.Config.Labels[labelEndpoint] != sp.Endpoint:
-		// Another image or port: start over.
+		c.Config.Labels[labelEndpoint] != sp.Endpoint || enginesOn(c) != sp.Engines:
+		// Another image, port or engines setting: start over. (Turning
+		// engines on or off mounts the socket or not, which only a new
+		// container can.)
 		if err := d.remove(ctx); err != nil {
 			return err
 		}
@@ -195,23 +209,37 @@ func (d *docker) ensure(ctx context.Context, sp spec) error {
 		return err
 	}
 	port := strconv.Itoa(containerPort) + "/tcp"
+	cmd := []string{"-listen", ":" + strconv.Itoa(containerPort), "-log-format", "json"}
+	hostConfig := map[string]any{
+		"PortBindings": map[string]any{
+			port: []map[string]string{{"HostIp": "127.0.0.1", "HostPort": strconv.Itoa(sp.Port)}},
+		},
+	}
 	create := map[string]any{
 		"Image": sp.Image,
-		"Cmd":   []string{"-listen", ":" + strconv.Itoa(containerPort), "-log-format", "json"},
 		"Env":   []string{"LOCALAWS_SERVICES=" + strings.Join(sp.Services, ",")},
 		"Labels": map[string]string{
 			labelManaged:  managedBy,
 			labelEndpoint: sp.Endpoint,
 			labelServices: strings.Join(sp.Services, ","),
 			labelPort:     strconv.Itoa(sp.Port),
+			labelEngines:  strconv.FormatBool(sp.Engines),
 		},
 		"ExposedPorts": map[string]any{port: map[string]any{}},
-		"HostConfig": map[string]any{
-			"PortBindings": map[string]any{
-				port: []map[string]string{{"HostIp": "127.0.0.1", "HostPort": strconv.Itoa(sp.Port)}},
-			},
-		},
+		"HostConfig":   hostConfig,
 	}
+	if sp.Engines {
+		// The gateway and its engines share a network of their own, where
+		// engines find each other by name and the gateway probes them.
+		if err := d.ensureNetwork(ctx); err != nil {
+			return err
+		}
+		cmd = append(cmd, "-engines", "docker", "-docker-socket", daemonSocket, "-engines-owner", enginesOwner)
+		hostConfig["Binds"] = []string{daemonSocket + ":" + daemonSocket}
+		hostConfig["NetworkMode"] = containerName
+		create["User"] = "0:0"
+	}
+	create["Cmd"] = cmd
 	if err := d.call(ctx, http.MethodPost, "/containers/create?name="+containerName, create, nil); err != nil {
 		return err
 	}
@@ -257,6 +285,7 @@ func (d *docker) installed(ctx context.Context) (spec, bool, error) {
 		Endpoint: c.Config.Labels[labelEndpoint],
 		Services: strings.Split(c.Config.Labels[labelServices], ","),
 		Port:     port,
+		Engines:  enginesOn(c),
 	}, true, nil
 }
 
@@ -300,9 +329,101 @@ func (d *docker) remove(ctx context.Context) error {
 			containerName,
 		)
 	}
+	engines := enginesOn(c)
+	var stopErr error
+	if engines && c.State.Running {
+		// A stop, not a kill, so the gateway deletes its engines itself;
+		// the sweep below removes what it left.
+		stopErr = d.call(ctx, http.MethodPost, "/containers/"+containerName+"/stop?t=60", nil, nil)
+	}
 	err = d.call(ctx, http.MethodDelete, "/containers/"+containerName+"?force=true", nil, nil)
-	if isNotFound(err) {
+	if err != nil && !isNotFound(err) {
+		return errors.Join(err, stopErr)
+	}
+	if engines {
+		return d.sweepEngines(ctx)
+	}
+	return nil
+}
+
+// enginesOn reports whether the container was installed with engines=true;
+// one from before the option, without the label, was not.
+func enginesOn(c *containerJSON) bool {
+	on, _ := strconv.ParseBool(c.Config.Labels[labelEngines]) //nolint:errcheck // false for no label
+	return on
+}
+
+// ensureNetwork makes the network named containerName the gateway and its
+// engines run on; the engines' sweep removes it with them.
+func (d *docker) ensureNetwork(ctx context.Context) error {
+	err := d.call(ctx, http.MethodGet, "/networks/"+containerName, nil, nil)
+	if err == nil || !isNotFound(err) {
+		return err
+	}
+	err = d.call(ctx, http.MethodPost, "/networks/create", map[string]any{
+		"Name": containerName, "Driver": "bridge", "CheckDuplicate": true,
+		"Labels": map[string]string{labelManaged: managedBy, engineOwnerKey: enginesOwner},
+	}, nil)
+	var e *apiError
+	if errors.As(err, &e) && e.Code == http.StatusConflict {
 		return nil
 	}
 	return err
+}
+
+// sweepEngines removes the containers, volumes and networks the gateway's
+// engine driver made that are left (from a gateway that was killed, say).
+func (d *docker) sweepEngines(ctx context.Context) error {
+	q := "?filters=" + url.QueryEscape(`{"label":["`+engineOwnerKey+`=`+enginesOwner+`"]}`)
+	var cs []struct {
+		ID string `json:"Id"`
+	}
+	if err := d.call(ctx, http.MethodGet, "/containers/json"+q+"&all=1", nil, &cs); err != nil {
+		return err
+	}
+	var errs []error
+	for _, c := range cs {
+		if err := d.call(
+			ctx,
+			http.MethodDelete,
+			"/containers/"+c.ID+"?force=true&v=true",
+			nil,
+			nil,
+		); err != nil &&
+			!isNotFound(err) {
+			errs = append(errs, err)
+		}
+	}
+	var vols struct {
+		Volumes []struct {
+			Name string `json:"Name"`
+		} `json:"Volumes"`
+	}
+	if err := d.call(ctx, http.MethodGet, "/volumes"+q, nil, &vols); err != nil {
+		return errors.Join(append(errs, err)...)
+	}
+	for _, v := range vols.Volumes {
+		if err := d.call(
+			ctx,
+			http.MethodDelete,
+			"/volumes/"+url.PathEscape(v.Name),
+			nil,
+			nil,
+		); err != nil &&
+			!isNotFound(err) {
+			errs = append(errs, err)
+		}
+	}
+	var nets []struct {
+		ID string `json:"Id"`
+	}
+	if err := d.call(ctx, http.MethodGet, "/networks"+q, nil, &nets); err != nil {
+		return errors.Join(append(errs, err)...)
+	}
+	for _, n := range nets {
+		if err := d.call(ctx, http.MethodDelete, "/networks/"+n.ID, nil, nil); err != nil && !isNotFound(err) {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
 }

@@ -185,3 +185,19 @@ func TestKubeObjects(t *testing.T) {
 		t.Fatalf("container %+v", c)
 	}
 }
+
+// Engines on Kubernetes are a later driver's: the option is refused before
+// anything is made.
+func TestKubeRefusesEngines(t *testing.T) {
+	t.Parallel()
+	k, f := newFakeKube(t)
+	p := packOn(k)
+	ctx := context.Background()
+	_, err := p.Install(ctx, fakeSession{}, pack.Request{Options: map[string]string{"engines": "true"}})
+	if err == nil || !strings.Contains(err.Error(), "Docker session only") {
+		t.Fatalf("Install = %v", err)
+	}
+	if _, err := f.c.AppsV1().Deployments(namespace).Get(ctx, name, metav1.GetOptions{}); err == nil {
+		t.Fatal("a refused install made the gateway")
+	}
+}

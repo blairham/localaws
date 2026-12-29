@@ -23,8 +23,24 @@ Every option is optional. localcloud passes them from its configuration; the def
 | `port` | `4566` | the host port clients use |
 | `endpoint` | `http://localhost:<port>` | the URL clients use |
 | `node-port` | `30566` | on Kubernetes, the Service's node port, which localcloud maps to the host port |
+| `engines` | `false` | `true` runs RDS, ElastiCache and MSK engines as containers on the session's Docker daemon (Docker sessions only; see below) |
 
-An unknown option, a port outside 1 to 65535 or an unknown service is refused before anything is made.
+An unknown option, a port outside 1 to 65535, an `engines` value that is not a boolean or an unknown service is
+refused before anything is made.
+
+### `engines`
+
+> **Warning:** `engines: true` mounts the Docker daemon's socket into the gateway's container and runs the gateway
+> as root there. That is root-equivalent access to the Docker host. It is **off by default**; turn it on only where
+> that is acceptable.
+
+With `engines: true` on a Docker session the gateway runs with `-engines docker` (see
+[the gateway](gateway.md#engines-on-docker)) on a network named `localcloud-aws` that the pack makes, so RDS,
+ElastiCache and MSK creates start real engines reached at `127.0.0.1`. On a Kubernetes session the option is refused
+for now: the Kubernetes engine driver comes in a later release. Changing `engines` replaces the gateway's container
+(the socket mount can only be set when it is made); a change of services still does not. Uninstall, or turning the
+option off, stops the gateway so it deletes its engines, then removes any container, volume or network its engines
+left.
 
 ## What it makes
 
