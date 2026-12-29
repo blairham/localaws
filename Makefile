@@ -2,8 +2,13 @@ DIST_DIR := dist
 VERSION := $(shell git describe --tags --always --dirty 2>/dev/null || echo "dev")
 LDFLAGS := -ldflags "-s -w -X main.Version=$(VERSION)"
 IMAGE ?= localcloud-aws:$(VERSION)
+EKS_IMAGE ?= localcloud-aws-eks:$(VERSION)
+# The repository holds two Go modules: the root one (the gateway and the pack)
+# and eks/ (kind-aws's add-ons, provider and image). go.work joins them, but
+# `go test ./...` at the root reaches only the first.
+MODULES := . eks
 
-.PHONY: all build image test fmt vet tidy clean check run ui ui-dev ui-test conformance
+.PHONY: all build image image-eks test e2e-eks fmt vet tidy clean check run ui ui-dev ui-test conformance
 
 all: build
 
@@ -13,6 +18,7 @@ build:
 	@mkdir -p $(DIST_DIR)
 	go build $(LDFLAGS) -o $(DIST_DIR)/gateway ./cmd/gateway
 	go build $(LDFLAGS) -o $(DIST_DIR)/pack ./cmd/pack
+	cd eks && go build $(LDFLAGS) -o ../$(DIST_DIR)/eks ./cmd/eks
 
 run: build
 	./$(DIST_DIR)/gateway
@@ -37,9 +43,21 @@ ui-dev:
 image:
 	docker build --build-arg VERSION=$(VERSION) -t $(IMAGE) -t localcloud-aws:dev .
 
-# The SDK tests in internal/gateway drive every service with the real AWS SDK for Go.
+# The eks image (eks/cmd/eks): the processes kind-aws runs in and beside a
+# cluster. localcloud-aws-eks:dev is what a development build of the eks
+# provider and the e2e tests use.
+image-eks:
+	docker build --target eks --build-arg VERSION=$(VERSION) -t $(EKS_IMAGE) -t localcloud-aws-eks:dev .
+
+# Both modules. The SDK tests in internal/gateway drive every service with the
+# real AWS SDK for Go.
 test:
-	go test -race ./...
+	@for m in $(MODULES); do (cd $$m && go test -race ./...) || exit 1; done
+
+# The eks module against real kind and k3s clusters, made and deleted: needs
+# docker, kind and make image-eks. They skip unless LOCALCLOUD_EKS_E2E=1.
+e2e-eks: image-eks
+	cd eks && LOCALCLOUD_EKS_E2E=1 go test -count=1 -v -timeout 60m ./e2e ./provider -run 'TestClusterAddon|TestConformance'
 
 # The pack against localcloud's conformance suite, in process and dialed, on
 # this machine's docker with the image `make image` built. CI's Pack
@@ -51,10 +69,10 @@ fmt:
 	go tool gofumpt -w . 2>/dev/null || gofmt -w .
 
 vet:
-	go vet ./...
+	@for m in $(MODULES); do (cd $$m && go vet ./...) || exit 1; done
 
 tidy:
-	go mod tidy
+	@for m in $(MODULES); do (cd $$m && go mod tidy) || exit 1; done
 
 clean:
 	rm -rf $(DIST_DIR) coverage.out

@@ -32,6 +32,22 @@ builds:
     ldflags:
       - -s -w -X main.Version={{ .Version }}
 
+  # The eks image's entrypoint (the eks module's cmd/eks): only in the image,
+  # never an archive, so Linux only.
+  - id: eks
+    binary: eks
+    dir: eks
+    main: ./cmd/eks
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+    goarch:
+      - amd64
+      - arm64
+    ldflags:
+      - -s -w -X main.Version={{ .Version }}
+
 archives:
   - id: default
     ids:
@@ -85,6 +101,34 @@ dockers_v2:
     labels:
       org.opencontainers.image.title: localcloud-aws
       org.opencontainers.image.description: AWS APIs on one port, in memory, for tests and local development
+      org.opencontainers.image.url: https://github.com/localcloud-io/localcloud-aws
+      org.opencontainers.image.source: https://github.com/localcloud-io/localcloud-aws
+      org.opencontainers.image.licenses: Apache-2.0
+      org.opencontainers.image.version: "{{ .Version }}"
+      org.opencontainers.image.revision: "{{ .FullCommit }}"
+      org.opencontainers.image.created: "{{ .Date }}"
+
+  # The eks image: kind-aws's in-cluster and beside-cluster processes
+  # (Dockerfile target eks-release). The eks module's provider defaults to
+  # ghcr.io/localcloud-io/localcloud-aws-eks:<version>.
+  - id: eks-image
+    ids:
+      - eks
+    images:
+      - ghcr.io/localcloud-io/localcloud-aws-eks
+    dockerfile: Dockerfile
+    flags:
+      - --target=eks-release
+    platforms:
+      - linux/amd64
+      - linux/arm64
+    sbom: false
+    tags:
+      - "{{ .Version }}"
+      - "{{ if not .Prerelease }}latest{{ end }}"
+    labels:
+      org.opencontainers.image.title: localcloud-aws-eks
+      org.opencontainers.image.description: The in-cluster parts of a kind cluster shaped like EKS (kind-aws)
       org.opencontainers.image.url: https://github.com/localcloud-io/localcloud-aws
       org.opencontainers.image.source: https://github.com/localcloud-io/localcloud-aws
       org.opencontainers.image.licenses: Apache-2.0

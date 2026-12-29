@@ -24,8 +24,14 @@ make conformance  # make image, then the pack against localcloud's conformance s
 make ui           # build the web console (web/, needs Node) into internal/console/dist; then make build embeds it
 make ui-dev       # the console from Vite with hot reload, against a gateway on :4566
 make ui-test      # the console's browser tests (web/e2e, Playwright) against a real gateway on :4610; PLAYWRIGHT_CHANNEL=chrome uses your Chrome
+make image-eks    # the eks image (Dockerfile target eks), tagged localcloud-aws-eks:dev
+make e2e-eks      # make image-eks, then the eks module against real kind and k3s clusters (LOCALCLOUD_EKS_E2E=1)
 go test ./internal/gateway -run TestDynamoDB -v
+(cd eks && go test ./stack -run TestDefaultInstanceIsUnchanged)
 ```
+
+`make build`, `test`, `vet` and `tidy` run both modules (`MODULES`); `go test ./...` at the root reaches only the
+root one.
 
 ## Layout
 
@@ -54,12 +60,62 @@ internal/engines/     the Engines interface the data services (RDS, ...) run rea
 internal/rds/         query protocol; DB instances over engines (instances.go), subnet and parameter groups (groups.go, stored), engine versions (versions.go)
 internal/elasticache/ query protocol; replication groups (cluster mode disabled) and single-node cache clusters over engines (caches.go), subnet groups and tags (elasticache.go), engine versions (versions.go)
 internal/kafka/       MSK, REST-JSON (signing name kafka); provisioned clusters over engines, v1 and v2 (clusters.go), configurations passed to the engine as server.properties, Kafka versions and tags (kafka.go)
+eks/                  the eks module (github.com/localcloud-io/localcloud-aws/eks): kind-aws, below
+docs/eks/             the eks module's reference: the stand-ins, kind-aws.yml, Pod Identity, RDS, ElastiCache, MSK
 ```
 
 A data service keeps its control-plane state itself and reports the engine's status (creating, then available), never
 an assumed one. Its constructor starts nothing; Create starts an engine, and Close (disable, reset) deletes them all.
 Each such service also gets a control-plane probe in `awspack/probes_test.go`, which the `Pack conformance` job runs
 against the image.
+
+## The eks module
+
+`eks/` is [kind-aws](https://github.com/blairham/kind-aws) (copied without history at its 541fde6), a Go module of its
+own: a kind cluster shaped like EKS, and the data services (RDS, ElastiCache, MSK, S3 and STS stand-ins over real
+engines) for any cluster. go.work joins it to the root module; neither requires the other, and the gateway does not
+import it. Its packages:
+
+```
+eks/                  the root package (package eks): cluster-providers add-ons on a cluster.Session. Cluster (the
+                      cluster add-ons, from a whole config.Parse file and the image) and Services (the data services
+                      as a namespaced instance, from config.ParseServices); outputs.go is what a project sees,
+                      pinned by TestServicesAddonOutputsAreStable and testdata/services-outputs.golden.json
+eks/config/           kind-aws.yml: every section, AWS's rules (cited), the engine versions with their pinned images
+eks/stack/            every add-on's objects, server-side applied (field manager kind-aws); the services layer
+eks/podidentity/      the Pod Identity webhook and agent, stateless per-pod sessions, trusting the CAs in a pod
+eks/alb/              the ALB stand-in's router; eks/kube/ the client helpers
+eks/provider/         kind-aws as a cluster-providers provider (Driver name kind-aws): Ensure, Grant, sessions
+eks/internal/         lifecycle (create, install, delete beside kind), cluster (kind and node groups), lb (the
+                      load balancer controller and proxies), registry, docker, eksaddon (EKS's CoreDNS add-on), s3sync
+eks/cmd/eks/          the eks image's entrypoint: webhook, agent, alb, ca-bundle, lb-controller, proxy
+eks/e2e/              the add-ons on real kind and k3s clusters (skips unless LOCALCLOUD_EKS_E2E=1)
+```
+
+Rules, condensed from kind-aws's (its AGENTS.md at 541fde6 has the long form of each):
+
+- **In-cluster identities never change.** The namespace `kind-aws`, labels and annotations
+  (`app.kubernetes.io/managed-by=kind-aws`, `kind-aws.blairham.github.io/trust-ca`), the field manager, CoreDNS block
+  markers, the `hosts.toml` marker, ClusterIssuer `kind-aws-ca`, load balancer classes, container names and the add-on
+  names are what existing clusters and EKS's CoreDNS add-on hold: a rename strands them. The same goes for
+  `cmd/eks`'s process names and flags, which manifests and containers pass as arguments.
+- **The image** is `ghcr.io/localcloud-io/localcloud-aws-eks:<version>`, released with the gateway; a development
+  build uses `localcloud-aws-eks:dev` (`lifecycle.DefaultImage`, from the eks module's version in the build).
+- **Library rules** (the add-ons and the provider): read no file and no environment variable beyond what the caller
+  passes (`config.LoadWithEnv`, `Settings.Env`), write nothing to the process's streams, never touch the user's
+  kubeconfig or current context, verify the API server's certificate, and remove only what they made (cert-manager
+  and metrics-server only when kind-aws's field manager applied them).
+- **Shared code stays cloud-neutral** (Instance, endpoints, CoreDNS sections, CA, state); AWS-specific code is named
+  as AWS, and the AWS side of EKS's CoreDNS store is injected (`internal/eksaddon`).
+- **`stack.DefaultInstance()` stays byte-identical** (`TestDefaultInstanceIsUnchanged`): a changed object fails every
+  existing cluster's next install. Every data service's names reach CoreDNS through `dataEndpoints`, one managed
+  block; a new data service's objects carry its `app.kubernetes.io/component` label (`serviceComponents`).
+- **Pod Identity fails closed** (`failurePolicy: Fail`; an error deciding on a pod refuses it). An association has no
+  static keys; session credentials derive from SeaweedFS's session JWT, so never change the derivation alone. The
+  webhook and agent read their config from the `pod-identity` Secret per request. A runtime association change
+  restarts nothing (`TestAnAssociationChangeRestartsNothing`).
+- **The ECR stand-in replaces the registry, never fronts it**; trusting the CA on the host is never automatic.
+- MSK runs, routes and reports from `File.AllMSK()`, never `File.MSK`. The S3 stand-in is SeaweedFS, pinned.
 
 ## Adding a service or an operation
 
@@ -90,8 +146,10 @@ Services run only when enabled (the gateway's `-services` or `LOCALAWS_SERVICES`
 
 ## CI/CD
 
-- `ci.yml` calls `blairham/.github`'s `go-ci.yml` (Pre-commit, Build and test, Fuzz) and `go-image.yml`
-  (the Dockerfile's default, from-source stage); its checks report as `CI / <job>` and `Image / Build image`.
+- `ci.yml` calls `blairham/.github`'s `go-ci.yml` (Pre-commit, Build and test, Fuzz; both modules, through
+  `make test`) and `go-image.yml` (the Dockerfile's default, from-source stage, then its `eks` stage); its checks
+  report as `CI / <job>` and `Image / Build image`. The pre-commit config names both modules because the baseline
+  renders it from go.work.
   Its own `Console` job runs the console's Playwright tests (`make ui-test`), and `Pack conformance` runs
   `make conformance` on the runner's docker and fails unless both modes (in process and dialed) ran.
 - `publish-plugin.yml` publishes `cmd/pack` at each `vX.Y.Z` release as the registry plugin
@@ -102,7 +160,8 @@ Services run only when enabled (the gateway's `-services` or `LOCALAWS_SERVICES`
   request tags and calls `release.yml`, which runs `go-release.yml` with GoReleaser (`.goreleaser.yaml`):
   linux and darwin archives, a signed `checksums.txt` and provenance, the image
   `ghcr.io/localcloud-io/localcloud-aws:<version>` from the Dockerfile's `release` stage (the one the pack of
-  the same version installs by default). No Homebrew formula: `localaws` is localcloud's alias, in
+  the same version installs by default), and the eks image `ghcr.io/localcloud-io/localcloud-aws-eks:<version>`
+  from its `eks-release` stage. No Homebrew formula: `localaws` is localcloud's alias, in
   `localcloud-io/homebrew-tap`. The first release is `v0.0.0`.
 - The repository needs the same settings as the other release-please repos: the `RELEASE_APP_CLIENT_ID`
   variable and the `RELEASE_APP_PRIVATE_KEY` secret of the org's own `localcloud-release` App (never an App
@@ -115,3 +174,7 @@ Services run only when enabled (the gateway's `-services` or `LOCALAWS_SERVICES`
   gateway. They never touch real AWS state or the real kubeconfig.
 - A new operation needs a case in `internal/gateway/sdk_test.go` with the real SDK client; a bug fix, the
   test that would have caught it.
+- The eks module's unit tests need no cluster; its add-ons are proved on real clusters. `eks/e2e`
+  (`TestClusterAddonOnPlainKind`, `TestClusterAddonOnK3s`) and `eks/provider`'s `TestConformance`
+  (cluster-providers' suite) skip unless `LOCALCLOUD_EKS_E2E=1` and are not in CI yet; run them with `make e2e-eks`,
+  which needs docker and kind and makes and deletes its own clusters.

@@ -26,9 +26,14 @@ jobs:
   # go test -race ./...: every emulated service is shared state behind
   # concurrent requests, and internal/gateway's tests drive them with the
   # real AWS SDK for Go.
+  # Both modules (Makefile MODULES): the root one and eks/, which go.work
+  # joins but `./...` at the root does not reach.
   ci:
     name: CI
     uses: blairham/.github/.github/workflows/go-ci.yml@5fc3beb38c4f5f30199f922741414a215a27fe8f # v0.0.12
+    with:
+      build-command: go build ./... && (cd eks && go build ./...)
+      test-command: make test
 
   changes:
     name: Changes
@@ -42,6 +47,8 @@ jobs:
     uses: blairham/.github/.github/workflows/go-image.yml@5fc3beb38c4f5f30199f922741414a215a27fe8f # v0.0.12
     with:
       run: ${{ needs.changes.outputs.code == 'true' }}
+      # The gateway (the default stage) and the eks image.
+      targets: '["", "eks"]'
 
   # The AWS pack against localcloud's pack conformance suite, in process and
   # dialed as the plugin localcloud launches, on the runner's Docker daemon
