@@ -44,10 +44,21 @@ type kube struct {
 	proxy func(ctx context.Context, method, path string, body []byte) ([]byte, int, error)
 	// stack is the eks stack, for the engines option (kubeengines.go).
 	stack enginesStack
-	poll  time.Duration
+	// extra are labels added to everything it makes: the add-on's owner.
+	extra map[string]string
+	// ns is the gateway's namespace, and the engines' is ns-engines; empty
+	// means the pack's, localcloud-aws (and localcloud-aws-engines).
+	ns   string
+	poll time.Duration
 }
 
 func newKube(ctx context.Context, s cluster.Session) (*kube, error) {
+	return newKubeIn(ctx, s, "", nil)
+}
+
+// newKubeIn is newKube for the gateway in namespace ns (empty: the pack's),
+// with extra labels on everything it makes.
+func newKubeIn(ctx context.Context, s cluster.Session, ns string, extra map[string]string) (*kube, error) {
 	cfg, err := cluster.RESTConfig(ctx, s)
 	if err != nil {
 		return nil, fmt.Errorf("awspack: %w", err)
@@ -60,23 +71,53 @@ func newKube(ctx context.Context, s cluster.Session) (*kube, error) {
 	if err != nil {
 		return nil, fmt.Errorf("awspack: %w", err)
 	}
-	k := &kube{c: c, poll: time.Second, stack: st}
+	k := &kube{c: c, poll: time.Second, stack: st, ns: ns, extra: extra}
 	k.proxy = k.serviceProxy
 	return k, nil
 }
 
-func labels() map[string]string {
-	return map[string]string{labelName: name, "app.kubernetes.io/managed-by": managedBy}
+// gatewayNS is the gateway's namespace.
+func (k *kube) gatewayNS() string {
+	if k.ns == "" {
+		return namespace
+	}
+	return k.ns
+}
+
+// enginesNS is the engines' namespace. It also names the engines' Roles,
+// so two gateways in two namespaces have their own.
+func (k *kube) enginesNS() string {
+	if k.ns == "" {
+		return enginesNamespace
+	}
+	return k.ns + "-engines"
+}
+
+// rbacName names the engines' Roles and RoleBindings.
+func (k *kube) rbacName() string {
+	if k.ns == "" {
+		return enginesRBAC
+	}
+	return k.enginesNS()
+}
+
+func (k *kube) labels() map[string]string {
+	l := map[string]string{labelName: name, "app.kubernetes.io/managed-by": managedBy}
+	for key, v := range k.extra {
+		l[key] = v
+	}
+	return l
 }
 
 func (k *kube) objects(sp spec) (*corev1.Namespace, *appsv1.Deployment, *corev1.Service) {
-	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: namespace, Labels: labels()}}
+	gw, labels := k.gatewayNS(), k.labels
+	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: gw, Labels: labels()}}
 	one := int32(1)
 	no, yes := false, true
 	uid := int64(65532)
 	dep := &appsv1.Deployment{
 		ObjectMeta: metav1.ObjectMeta{
-			Name: name, Namespace: namespace, Labels: labels(),
+			Name: name, Namespace: gw, Labels: labels(),
 			Annotations: map[string]string{
 				annotationEndpoint: sp.Endpoint,
 				annotationPort:     strconv.Itoa(sp.Port),
@@ -123,10 +164,10 @@ func (k *kube) objects(sp spec) (*corev1.Namespace, *appsv1.Deployment, *corev1.
 		pod := &dep.Spec.Template.Spec
 		pod.ServiceAccountName = serviceAccount
 		pod.Containers[0].Args = append(pod.Containers[0].Args, "-engines", "kube",
-			"-engines-namespace", enginesNamespace, "-engines-state-namespace", namespace)
+			"-engines-namespace", k.enginesNS(), "-engines-state-namespace", gw)
 	}
 	svc := &corev1.Service{
-		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace, Labels: labels()},
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: gw, Labels: labels()},
 		Spec: corev1.ServiceSpec{
 			Type:     corev1.ServiceTypeNodePort,
 			Selector: map[string]string{labelName: name},
@@ -148,7 +189,7 @@ func (k *kube) ensure(ctx context.Context, sp spec) error {
 		Namespaces().
 		Create(ctx, ns, metav1.CreateOptions{}); err != nil &&
 		!apierrors.IsAlreadyExists(err) {
-		return fmt.Errorf("awspack: namespace %s: %w", namespace, err)
+		return fmt.Errorf("awspack: namespace %s: %w", ns.Name, err)
 	}
 	if sp.Engines {
 		if err := k.ensureEngines(ctx); err != nil {
@@ -158,7 +199,7 @@ func (k *kube) ensure(ctx context.Context, sp spec) error {
 	if err := k.ensureDeployment(ctx, dep, sp.Image); err != nil {
 		return fmt.Errorf("awspack: the gateway's Deployment: %w", err)
 	}
-	svcs := k.c.CoreV1().Services(namespace)
+	svcs := k.c.CoreV1().Services(ns.Name)
 	if old, err := svcs.Get(ctx, name, metav1.GetOptions{}); apierrors.IsNotFound(err) {
 		if _, err = svcs.Create(ctx, svc, metav1.CreateOptions{}); err != nil {
 			return fmt.Errorf("awspack: the gateway's Service: %w", err)
@@ -188,7 +229,7 @@ func (k *kube) ensure(ctx context.Context, sp spec) error {
 // selection, which Install makes next, and rewriting the starting services
 // here would roll the pod for it.
 func (k *kube) ensureDeployment(ctx context.Context, dep *appsv1.Deployment, image string) error {
-	deps := k.c.AppsV1().Deployments(namespace)
+	deps := k.c.AppsV1().Deployments(k.gatewayNS())
 	old, err := deps.Get(ctx, name, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
 		_, err = deps.Create(ctx, dep, metav1.CreateOptions{})
@@ -217,7 +258,7 @@ func annotatedEngines(d *appsv1.Deployment) bool {
 // waitAvailable returns once the Deployment's newest pod is ready.
 func (k *kube) waitAvailable(ctx context.Context) error {
 	for {
-		d, err := k.c.AppsV1().Deployments(namespace).Get(ctx, name, metav1.GetOptions{})
+		d, err := k.c.AppsV1().Deployments(k.gatewayNS()).Get(ctx, name, metav1.GetOptions{})
 		if err != nil {
 			return fmt.Errorf("awspack: the gateway's Deployment: %w", err)
 		}
@@ -229,7 +270,7 @@ func (k *kube) waitAvailable(ctx context.Context) error {
 		select {
 		case <-ctx.Done():
 			return fmt.Errorf("awspack: the gateway's pod never became ready (kubectl -n %s describe deploy %s): %w",
-				namespace, name, ctx.Err())
+				k.gatewayNS(), name, ctx.Err())
 		case <-time.After(k.poll):
 		}
 	}
@@ -238,31 +279,33 @@ func (k *kube) waitAvailable(ctx context.Context) error {
 // waitNamespaceGone waits out a namespace still being deleted, which takes
 // no new objects.
 func (k *kube) waitNamespaceGone(ctx context.Context) error {
+	gw := k.gatewayNS()
 	for {
-		ns, err := k.c.CoreV1().Namespaces().Get(ctx, namespace, metav1.GetOptions{})
+		ns, err := k.c.CoreV1().Namespaces().Get(ctx, gw, metav1.GetOptions{})
 		if apierrors.IsNotFound(err) || (err == nil && ns.DeletionTimestamp == nil) {
 			return nil
 		}
 		if err != nil {
-			return fmt.Errorf("awspack: namespace %s: %w", namespace, err)
+			return fmt.Errorf("awspack: namespace %s: %w", gw, err)
 		}
 		select {
 		case <-ctx.Done():
-			return fmt.Errorf("awspack: namespace %s is still being deleted: %w", namespace, ctx.Err())
+			return fmt.Errorf("awspack: namespace %s is still being deleted: %w", gw, ctx.Err())
 		case <-time.After(k.poll):
 		}
 	}
 }
 
 func (k *kube) installed(ctx context.Context) (spec, bool, error) {
-	ns, err := k.c.CoreV1().Namespaces().Get(ctx, namespace, metav1.GetOptions{})
+	gw := k.gatewayNS()
+	ns, err := k.c.CoreV1().Namespaces().Get(ctx, gw, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) || (err == nil && ns.DeletionTimestamp != nil) {
 		return spec{}, false, nil
 	}
 	if err != nil {
-		return spec{}, false, fmt.Errorf("awspack: namespace %s: %w", namespace, err)
+		return spec{}, false, fmt.Errorf("awspack: namespace %s: %w", gw, err)
 	}
-	d, err := k.c.AppsV1().Deployments(namespace).Get(ctx, name, metav1.GetOptions{})
+	d, err := k.c.AppsV1().Deployments(gw).Get(ctx, name, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) || (err == nil && d.DeletionTimestamp != nil) {
 		return spec{}, false, nil
 	}
@@ -288,7 +331,7 @@ func (k *kube) control(ctx context.Context, method, path string, body []byte) ([
 // control works whatever the host port mapping is.
 func (k *kube) serviceProxy(ctx context.Context, method, path string, body []byte) ([]byte, int, error) {
 	req := k.c.CoreV1().RESTClient().Verb(method).
-		AbsPath("/api/v1/namespaces", namespace, "services", name+":http", "proxy", path)
+		AbsPath("/api/v1/namespaces", k.gatewayNS(), "services", name+":http", "proxy", path)
 	if body != nil {
 		req = req.Body(body).SetHeader("Content-Type", "application/json")
 	}
@@ -305,10 +348,11 @@ func (k *kube) serviceProxy(ctx context.Context, method, path string, body []byt
 }
 
 func (k *kube) remove(ctx context.Context) error {
+	gw := k.gatewayNS()
 	fg := metav1.DeletePropagationForeground
-	err := k.c.CoreV1().Namespaces().Delete(ctx, namespace, metav1.DeleteOptions{PropagationPolicy: &fg})
+	err := k.c.CoreV1().Namespaces().Delete(ctx, gw, metav1.DeleteOptions{PropagationPolicy: &fg})
 	if err != nil && !apierrors.IsNotFound(err) && !apierrors.IsConflict(err) {
-		return fmt.Errorf("awspack: deleting namespace %s: %w", namespace, err)
+		return fmt.Errorf("awspack: deleting namespace %s: %w", gw, err)
 	}
 	err = k.waitNamespaceGone(ctx)
 	if err != nil {
@@ -316,9 +360,9 @@ func (k *kube) remove(ctx context.Context) error {
 	}
 	// The fake clientset deletes at once; a real API server finishes when the
 	// namespace is gone, which waitNamespaceGone above waited for.
-	_, err = k.c.CoreV1().Namespaces().Get(ctx, namespace, metav1.GetOptions{})
+	_, err = k.c.CoreV1().Namespaces().Get(ctx, gw, metav1.GetOptions{})
 	if err == nil {
-		return errors.New("awspack: namespace " + namespace + " is still there")
+		return errors.New("awspack: namespace " + gw + " is still there")
 	}
 	if !apierrors.IsNotFound(err) {
 		return err

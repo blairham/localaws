@@ -60,6 +60,8 @@ const (
 	// Region and the credentials are what Access tells clients; the gateway
 	// accepts any credentials and serves every region.
 	Region = "us-east-1"
+	// credential is the access key and secret clients are told to use.
+	credential = "test"
 )
 
 // Options are the Install options the pack takes; see the package doc.
@@ -232,13 +234,21 @@ func (p *Pack) Install(ctx context.Context, s cluster.Session, r pack.Request) (
 	if err != nil {
 		return pack.Status{}, err
 	}
-	err = b.ensure(ctx, sp)
-	if err != nil {
+	if err := apply(ctx, b, sp, p.poll); err != nil {
 		return pack.Status{}, err
 	}
-	running, err := p.ready(ctx, b)
+	return p.Status(ctx, s)
+}
+
+// apply runs the gateway on b as sp says, waits for it to answer, and
+// changes the services it runs to sp's.
+func apply(ctx context.Context, b backend, sp spec, poll time.Duration) error {
+	if err := b.ensure(ctx, sp); err != nil {
+		return err
+	}
+	running, err := ready(ctx, b, poll)
 	if err != nil {
-		return pack.Status{}, err
+		return err
 	}
 	var change gateway.ServiceChange
 	for _, name := range gateway.Services {
@@ -252,15 +262,15 @@ func (p *Pack) Install(ctx context.Context, s cluster.Session, r pack.Request) (
 	}
 	if len(change.Enable)+len(change.Disable) > 0 {
 		if err := postJSON(ctx, b, "/_localaws/services", change); err != nil {
-			return pack.Status{}, fmt.Errorf("awspack: changing the services: %w", err)
+			return fmt.Errorf("awspack: changing the services: %w", err)
 		}
 	}
-	return p.Status(ctx, s)
+	return nil
 }
 
 // ready waits for the gateway to answer its health check and returns the
 // services it runs.
-func (p *Pack) ready(ctx context.Context, b backend) ([]string, error) {
+func ready(ctx context.Context, b backend, poll time.Duration) ([]string, error) {
 	for {
 		h, err := health(ctx, b)
 		if err == nil {
@@ -269,7 +279,7 @@ func (p *Pack) ready(ctx context.Context, b backend) ([]string, error) {
 		select {
 		case <-ctx.Done():
 			return nil, fmt.Errorf("awspack: the gateway never answered: %w", err)
-		case <-time.After(p.poll):
+		case <-time.After(poll):
 		}
 	}
 }
@@ -338,8 +348,8 @@ func (p *Pack) Access(ctx context.Context, s cluster.Session) (pack.Access, erro
 		"AWS_ENDPOINT_URL":      sp.Endpoint,
 		"AWS_REGION":            Region,
 		"AWS_DEFAULT_REGION":    Region,
-		"AWS_ACCESS_KEY_ID":     "test",
-		"AWS_SECRET_ACCESS_KEY": "test",
+		"AWS_ACCESS_KEY_ID":     credential,
+		"AWS_SECRET_ACCESS_KEY": credential,
 	}}, nil
 }
 

@@ -32,8 +32,10 @@ type fakeKube struct {
 	gw       *gateway.Gateway
 	stack    *fakeStack
 	template string
-	starts   int
-	mu       sync.Mutex
+	// ns is the gateway's namespace when it is not the pack's.
+	ns     string
+	starts int
+	mu     sync.Mutex
 }
 
 func newFakeKube(t *testing.T) (*kube, *fakeKube) {
@@ -75,7 +77,7 @@ func (s *fakeStack) certManager(context.Context) error {
 	return nil
 }
 
-func (s *fakeStack) uninstall(context.Context) error {
+func (s *fakeStack) uninstall(context.Context, string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.uninstalls++
@@ -93,11 +95,15 @@ func (f *fakeKube) stop() {
 func (f *fakeKube) pod(ctx context.Context) *gateway.Gateway {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if _, err := f.c.CoreV1().Namespaces().Get(ctx, namespace, metav1.GetOptions{}); err != nil {
+	ns := namespace
+	if f.ns != "" {
+		ns = f.ns
+	}
+	if _, err := f.c.CoreV1().Namespaces().Get(ctx, ns, metav1.GetOptions{}); err != nil {
 		f.stop()
 		return nil
 	}
-	d, err := f.c.AppsV1().Deployments(namespace).Get(ctx, name, metav1.GetOptions{})
+	d, err := f.c.AppsV1().Deployments(ns).Get(ctx, name, metav1.GetOptions{})
 	if err != nil || len(d.Spec.Template.Spec.Containers) != 1 {
 		f.stop()
 		return nil
