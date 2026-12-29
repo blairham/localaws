@@ -75,8 +75,9 @@ aws dynamodb list-tables
 
 One server, the gateway, answers every service on one port, routing each request by its `X-Amz-Target`, its SigV4
 credential scope or its query `Action`. Every resource lives in account `000000000000`, in the region the request
-is signed for. Credentials are never checked. State is in memory: it is gone when the gateway stops, or on
-`localaws reset`.
+is signed for. Credentials are never checked, except by S3 with the gateway's `-auth sigv4`. State is in memory:
+it is gone when the gateway stops, or on `localaws reset`; S3's survives a restart with `-data-dir`
+([the gateway](docs/reference/gateway.md)).
 
 `localaws start` has localcloud open a session (by default, a one-node kind cluster it makes) and hand it to the
 [AWS pack](docs/reference/pack.md), which installs the gateway there:
@@ -139,12 +140,12 @@ The commands and their configuration are [localcloud](https://github.com/localcl
 ### Known gaps
 
 - **Not released yet:** v0.0.0 is pending, so the install routes above other than from source do not work yet.
-- **No security model, by design:** SigV4 signatures and credentials are never checked, and IAM policies are stored
-  but never enforced (nor IAM's permissions boundaries, OIDC/SAML providers, server certificates, service-linked
-  roles or AWS managed policy documents).
-- **No persistence:** state does not survive a restart.
+- **No security model, by design:** SigV4 signatures and credentials are never checked (S3 alone checks them,
+  opt-in, with `-auth sigv4`), and IAM policies are stored but never enforced (nor IAM's permissions boundaries,
+  OIDC/SAML providers, server certificates, service-linked roles or AWS managed policy documents).
+- **No persistence:** state does not survive a restart, except S3's with `-data-dir`.
 - **Within services:** KMS's imported key material, custom key stores, multi-Region keys, data key pairs and key
-  agreement; S3 object versioning; DynamoDB Streams; SQS's legacy query protocol; CloudWatch Logs Insights;
+  agreement; S3 lifecycle, replication, object lock, notifications and websites; DynamoDB Streams; SQS's legacy query protocol; CloudWatch Logs Insights;
   EventBridge's Lambda targets and scheduled rules; Kinesis resharding and enhanced fan-out; EC2 instances, NAT
   gateways, elastic IPs, VPC endpoints and peering. [Services](docs/reference/services.md) lists the rest per
   service.

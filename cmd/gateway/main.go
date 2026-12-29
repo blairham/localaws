@@ -6,6 +6,7 @@
 // people start it through localcloud (or its localaws alias), not by hand.
 //
 //	gateway [-listen :4566] [-services s3,sqs] [-log-format text|json] [-quiet]
+//	        [-data-dir DIR] [-auth sigv4 -auth-config FILE]
 //	        [-engines none|docker|kube] [-docker-socket /var/run/docker.sock] [-engines-owner name]
 //	        [-engines-namespace localcloud-aws-engines] [-engines-state-namespace localcloud-aws]
 //	        [-engines-host-ports 4510-4559] [-engines-node-ports 30510-30559] [-engines-host-address 127.0.0.1]
@@ -42,6 +43,7 @@ import (
 	kubeengines "github.com/localcloud-io/localcloud-aws/eks/engines"
 	enginesdocker "github.com/localcloud-io/localcloud-aws/internal/engines/docker"
 	"github.com/localcloud-io/localcloud-aws/internal/gateway"
+	"github.com/localcloud-io/localcloud-aws/internal/s3"
 )
 
 // Version is set at build time.
@@ -62,8 +64,13 @@ type config struct {
 	// The kube driver's namespaces, pools and host address.
 	enginesNamespace, enginesStateNamespace string
 	enginesHostAddress                      string
-	hostPorts, nodePorts                    kubeengines.PortRange
-	quiet                                   bool
+	// dataDir keeps S3's objects across restarts; empty keeps them in memory.
+	dataDir string
+	// auth is "" (every request served, signed or not) or "sigv4"
+	// (requests signed by authConfig's identities, as their policies allow).
+	auth, authConfig     string
+	hostPorts, nodePorts kubeengines.PortRange
+	quiet                bool
 }
 
 // portRangeFlag is a kubeengines.PortRange as a flag.
@@ -104,6 +111,12 @@ func parse(args []string, stderr io.Writer) (config, error) {
 	fs.StringVar(&c.services, "services", envOr("LOCALAWS_SERVICES", ""), "comma-separated services to run (default: all)")
 	fs.StringVar(&c.logFormat, "log-format", "text", "request log format: text or json")
 	fs.BoolVar(&c.quiet, "quiet", false, "log only errors")
+	fs.StringVar(&c.dataDir, "data-dir", envOr("LOCALAWS_DATA_DIR", ""),
+		"directory S3 keeps its buckets and objects in across restarts (default: in memory)")
+	fs.StringVar(&c.auth, "auth", envOr("LOCALAWS_AUTH", ""),
+		"S3 authentication: empty serves every request; sigv4 requires requests signed by -auth-config's identities")
+	fs.StringVar(&c.authConfig, "auth-config", envOr("LOCALAWS_AUTH_CONFIG", ""),
+		"JSON file of the identities, policies and session key -auth sigv4 checks requests against")
 	fs.StringVar(&c.engines, "engines", envOr("LOCALAWS_ENGINES", "none"),
 		"where RDS, ElastiCache and MSK run their engines: none, docker (root-equivalent access to the Docker daemon), "+
 			"or kube (the gateway's own cluster)")
@@ -136,6 +149,19 @@ func parse(args []string, stderr io.Writer) (config, error) {
 	}
 	if c.hostPorts.Size() != c.nodePorts.Size() {
 		return c, fmt.Errorf("-engines-host-ports %s and -engines-node-ports %s differ in size", c.hostPorts, c.nodePorts)
+	}
+	switch c.auth {
+	case "", "off", "none":
+		c.auth = ""
+		if c.authConfig != "" {
+			return c, errors.New("-auth-config needs -auth sigv4")
+		}
+	case "sigv4":
+		if c.authConfig == "" {
+			return c, errors.New("-auth sigv4 needs -auth-config")
+		}
+	default:
+		return c, fmt.Errorf("-auth %q: sigv4, or empty for none", c.auth)
 	}
 	_, err := c.enabled()
 	return c, err
@@ -190,7 +216,11 @@ func serve(ctx context.Context, c config, stderr io.Writer) error {
 	}
 	log := slog.New(handler)
 
-	var opts []gateway.Option
+	// S3's options first: a bad -auth-config fails before any engine starts.
+	opts, err := c.options()
+	if err != nil {
+		return err
+	}
 	if c.engines == "docker" {
 		drv, derr := enginesdocker.New(ctx, enginesdocker.Config{
 			Socket: c.dockerSocket, Owner: c.enginesOwner, Log: log.With("component", "engines"),
@@ -226,7 +256,10 @@ func serve(ctx context.Context, c config, stderr io.Writer) error {
 		}()
 		opts = append(opts, gateway.WithEngines(kubeDriver{drv}))
 	}
-	gw := gateway.New(enabled, Version, log, opts...)
+	gw, err := gateway.Open(enabled, Version, log, opts...)
+	if err != nil {
+		return err
+	}
 	// Stops what services started, such as Lambda's function runtimes.
 	defer func() { _ = gw.Close() }() //nolint:errcheck // shutting down regardless
 	var lc net.ListenConfig
@@ -259,6 +292,21 @@ func serve(ctx context.Context, c config, stderr io.Writer) error {
 	shutdown, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	return srv.Shutdown(shutdown)
+}
+
+// options are the gateway's service options from the flags.
+func (c config) options() ([]gateway.Option, error) {
+	o := s3.Options{DataDir: c.dataDir}
+	if c.auth == "sigv4" {
+		ac, err := s3.LoadAuthConfig(c.authConfig)
+		if err != nil {
+			return nil, err
+		}
+		if o.Auth, err = s3.NewAuthenticator(ac); err != nil {
+			return nil, err
+		}
+	}
+	return []gateway.Option{gateway.WithS3(o)}, nil
 }
 
 // newServer serves h over HTTP/1.1 and prior-knowledge HTTP/2 on plain TCP,
