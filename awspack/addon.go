@@ -88,10 +88,22 @@ func (d addonDriver) Open(_ context.Context, options any, s cluster.Settings) (a
 		}
 	}
 	a := &localaws{owner: s.Owner, opts: *o, poll: time.Second}
-	var problems []string
 	if a.opts.Image == "" {
 		a.opts.Image = New(d.version).image()
 	}
+	if problems := a.defaults(); problems != nil {
+		return nil, &cluster.OptionsError{Provider: AddonName, Problems: problems}
+	}
+	a.newKube = func(ctx context.Context, s cluster.Session) (*kube, error) {
+		return newKubeIn(ctx, s, a.opts.Namespace, map[string]string{cluster.OwnerLabel(): a.owner})
+	}
+	return a, nil
+}
+
+// defaults fills in a's options' defaults and returns what is wrong with
+// them, every problem at once.
+func (a *localaws) defaults() []string {
+	var problems []string
 	if a.opts.Namespace == "" {
 		a.opts.Namespace = namespace
 	}
@@ -127,13 +139,7 @@ func (d addonDriver) Open(_ context.Context, options any, s cluster.Settings) (a
 		a.opts.Services = slices.Clone(gateway.Services)
 	}
 	a.opts.Services = inOrder(a.opts.Services)
-	if problems != nil {
-		return nil, &cluster.OptionsError{Provider: AddonName, Problems: problems}
-	}
-	a.newKube = func(ctx context.Context, s cluster.Session) (*kube, error) {
-		return newKubeIn(ctx, s, a.opts.Namespace, map[string]string{cluster.OwnerLabel(): a.owner})
-	}
-	return a, nil
+	return problems
 }
 
 // localaws is the add-on: the pack's Kubernetes backend in its own

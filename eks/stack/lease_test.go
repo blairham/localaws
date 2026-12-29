@@ -25,9 +25,11 @@ import (
 	coordinationv1 "k8s.io/api/coordination/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/kubernetes/fake"
 	"k8s.io/client-go/rest"
+	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/localcloud-io/localcloud-aws/eks/kube"
 )
@@ -85,6 +87,34 @@ func TestWithLeaseTakesAFreeOrExpiredLease(t *testing.T) {
 		if l := heldLease(ctx, t, cs); l != nil {
 			t.Fatalf("%s: the lease is still there after the change: %+v", name, l)
 		}
+	}
+}
+
+// The gateway's lease is optional: refused the lease's create (granted it
+// only where kind-aws's namespace was, or before kind-aws arrived), it
+// applies without the lease, as it does on a cluster without the namespace;
+// withLease, kind-aws's own, still fails.
+func TestWithAssociationsLeaseWithoutTheGrant(t *testing.T) {
+	cs := fake.NewClientset()
+	cs.PrependReactor("create", "leases", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewForbidden(schema.GroupResource{Group: "coordination.k8s.io", Resource: "leases"},
+			associationsLease, errors.New("not granted"))
+	})
+	ran := false
+	err := WithAssociationsLease(context.Background(), io.Discard, &kube.Client{CS: cs}, func(context.Context) error {
+		ran = true
+		return nil
+	})
+	if err != nil || !ran {
+		t.Fatalf("WithAssociationsLease: ran %t, %v", ran, err)
+	}
+	ran = false
+	err = withLease(context.Background(), io.Discard, &kube.Client{CS: cs}, func(context.Context) error {
+		ran = true
+		return nil
+	})
+	if !errors.Is(err, errLeaseNotGranted) || ran {
+		t.Fatalf("withLease: ran %t, %v; want it refused", ran, err)
 	}
 }
 
