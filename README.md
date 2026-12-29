@@ -115,6 +115,72 @@ in-cluster processes run from the image `ghcr.io/localcloud-io/localcloud-aws-ek
 keep kind-aws's in-cluster names (namespace `kind-aws`, its labels and field manager), so a cluster made by kind-aws
 keeps working. [docs/eks](docs/eks/stand-ins.md) describes each stand-in. The kind-aws CLI is not part of it.
 
+## Add-ons and the kind-aws provider
+
+Each release also publishes three [cluster-providers](https://github.com/blairham/cluster-providers) plugins, signed
+keylessly, for tools that install add-ons on a cluster (kind-compose's `backends.yaml`):
+
+| Address | What it is |
+|---|---|
+| `localcloud-io/cluster/addon/localaws` | the gateway in a cluster, as the pack runs it on a Kubernetes session, with its engines if asked |
+| `localcloud-io/cluster/addon/eks` | the eks module's cluster add-ons and data services on any cluster, from a `kind-aws.yml` |
+| `localcloud-io/cluster/provider/kind-aws` | the eks module's provider: the kind cluster shaped like EKS |
+
+```yaml
+plugins:
+  localcloud-io/cluster/addon/localaws: ">= 0.1, < 0.2"
+  localcloud-io/cluster/addon/eks: ">= 0.1, < 0.2"
+backends:
+  local:
+    cluster:
+      provider: kind
+      options:
+        ports:
+          - {hostPort: 4566, containerPort: 30566}   # the gateway
+          # and 4510-4559 to 30510-30559 for the engines, one entry each
+    addons:
+      - name: localaws
+        options: {engines: true, services: [s3, sqs, rds]}
+      - name: eks
+        options:
+          namespace: shop
+          config: |
+            rds:
+              - endpoint: orders-db.abc123.us-east-1.rds.amazonaws.com
+                engine: postgres
+                version: "17"
+                masterUsername: app
+                masterPassword: ${ORDERS_DB_PASSWORD}
+            s3:
+              buckets: [uploads]
+```
+
+A backend on the kind-aws provider needs no add-on for the cluster itself:
+
+```yaml
+plugins:
+  localcloud-io/cluster/provider/kind-aws: ">= 0.1, < 0.2"
+backends:
+  eks-like:
+    cluster:
+      provider: kind-aws
+```
+
+A host verifies a plugin before it runs it. kind-compose trusts this organization's plugins once its configuration
+says so:
+
+```yaml
+trust:
+  - namespace: localcloud-io
+    issuer: https://token.actions.githubusercontent.com
+    identity: '^https://github\.com/localcloud-io/[^/]+/\.github/workflows/publish-plugin\.yml@refs/tags/'
+    index: ghcr.io/localcloud-io/registry-index:latest
+    indexIdentity: '^https://github\.com/localcloud-io/localcloud/\.github/workflows/index\.yml@refs/heads/main$'
+```
+
+The options, the outputs and what each refuses are in [the plugins' reference](docs/reference/plugins.md). The eks
+add-on's S3 is the eks module's SeaweedFS stand-in for now, not the gateway's S3.
+
 ## Pointing tools at it
 
 AWS SDKs and the AWS CLI read `AWS_ENDPOINT_URL` (`eval "$(localaws env)"`). For S3, use path-style addressing.
@@ -129,6 +195,7 @@ AWS SDKs and the AWS CLI read `AWS_ENDPOINT_URL` (`eval "$(localaws env)"`). For
 | [Pointing tools at it](docs/reference/tools.md) | SDKs, the AWS CLI and Terraform |
 | [The AWS pack](docs/reference/pack.md) | its options, what it makes on Kubernetes and Docker, and conformance |
 | [The gateway](docs/reference/gateway.md) | the binary's flags, environment and control API |
+| [The plugins](docs/reference/plugins.md) | the localaws and eks add-ons and the kind-aws provider: options, outputs, trust |
 | [Console](docs/reference/console.md) | the web console and what each page does |
 | [EKS stand-ins](docs/eks/stand-ins.md) | the eks module's stand-ins (RDS, ElastiCache, MSK, Pod Identity) and its config file |
 | [Runtimes and layout](docs/architecture/runtimes.md) | where the gateway runs, state, and the code layout |

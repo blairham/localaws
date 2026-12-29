@@ -26,6 +26,8 @@ make ui-dev       # the console from Vite with hot reload, against a gateway on 
 make ui-test      # the console's browser tests (web/e2e, Playwright) against a real gateway on :4610; PLAYWRIGHT_CHANNEL=chrome uses your Chrome
 make image-eks    # the eks image (Dockerfile target eks), tagged localcloud-aws-eks:dev
 make e2e-eks      # make image-eks, then the eks module against real kind and k3s clusters (LOCALCLOUD_EKS_E2E=1)
+make plugins      # dist/plugins/{localaws,eks,kind-aws}, the cluster-providers plugins (make build makes them too)
+make e2e-plugins  # the images and plugins, then the plugins on scratch kind clusters (CI's E2E (kind))
 go test ./internal/gateway -run TestDynamoDB -v
 (cd eks && go test ./stack -run TestDefaultInstanceIsUnchanged)
 ```
@@ -38,7 +40,8 @@ root one.
 ```
 cmd/gateway/          the server's main: -listen, -services, -log-format, -quiet, -engines none|docker|kube, -docker-socket, -engines-owner, the kube driver's -engines-namespace, -engines-state-namespace, -engines-host-ports, -engines-node-ports, -engines-host-address; kube.go adapts eks/engines to internal/engines; what the image runs
 cmd/pack/             the AWS pack's plugin main (ghcr.io/localcloud-io/cloud/aws/pack, family cloud-pack-aws)
-awspack/              the pack: Info/Install/Status/Access/Reset/Uninstall; kube.go (namespace localcloud-aws, Deployment and NodePort Service, the API server's service proxy), kubeengines.go (engines=true on Kubernetes: the engines' namespace, the gateway's ServiceAccount and Roles, cert-manager), docker.go (the Docker Engine API, container localcloud-aws on 127.0.0.1)
+plugins/localaws/     the localaws add-on's plugin main (localcloud-io/cluster/addon/localaws, cluster-providers' protocol): serve.Addon(awspack.AddonDriver)
+awspack/              the pack: Info/Install/Status/Access/Reset/Uninstall; addon.go (the localaws cluster-providers add-on: the kube backend in its own namespace, labeled with the host's owner, outputs from the options alone); kube.go (namespace localcloud-aws, Deployment and NodePort Service, the API server's service proxy), kubeengines.go (engines=true on Kubernetes: the engines' namespace, the gateway's ServiceAccount and Roles, cert-manager), docker.go (the Docker Engine API, container localcloud-aws on 127.0.0.1)
 internal/gateway/     the edge router; sdk_test.go drives every service with the real AWS SDK for Go
 internal/console/     serves the embedded web console at / to browsers (IsPageLoad), assets under /_localaws/ui/; a placeholder when unbuilt
 web/                  the console: React + Cloudscape + AWS SDK v3, calling the real APIs on the same origin
@@ -96,7 +99,10 @@ module never requires the root, and `internal/gateway` never imports it. Release
 eks/                  the root package (package eks): cluster-providers add-ons on a cluster.Session. Cluster (the
                       cluster add-ons, from a whole config.Parse file and the image) and Services (the data services
                       as a namespaced instance, from config.ParseServices); outputs.go is what a project sees,
-                      pinned by TestServicesAddonOutputsAreStable and testdata/services-outputs.golden.json
+                      pinned by TestServicesAddonOutputsAreStable and testdata/services-outputs.golden.json;
+                      driver.go is both as one add-on driver (name eks) for the plugin
+eks/plugins/          the plugin mains: eks (localcloud-io/cluster/addon/eks) and kind-aws
+                      (localcloud-io/cluster/provider/kind-aws), each defaulting to the eks image of its version
 eks/config/           kind-aws.yml: every section, AWS's rules (cited), the engine versions with their pinned images
 eks/stack/            every add-on's objects, server-side applied (field manager kind-aws); the services layer
                       (engines.go: ApplyServices, RemoveServices, StandIns, WithAssociationsLease for eks/engines)
@@ -109,7 +115,8 @@ eks/provider/         kind-aws as a cluster-providers provider (Driver name kind
 eks/internal/         lifecycle (create, install, delete beside kind), cluster (kind and node groups), lb (the
                       load balancer controller and proxies), registry, docker, eksaddon (EKS's CoreDNS add-on), s3sync
 eks/cmd/eks/          the eks image's entrypoint: webhook, agent, alb, ca-bundle, lb-controller, proxy
-eks/e2e/              the add-ons on real kind and k3s clusters (skips unless LOCALCLOUD_EKS_E2E=1)
+eks/e2e/              the add-ons on real kind and k3s clusters, and plugins_test.go: the three plugins through
+                      cluster-providers' runtime (skips unless LOCALCLOUD_EKS_E2E=1); clusters named scratch-lca-e2e*
 ```
 
 Rules, condensed from kind-aws's (its AGENTS.md at 541fde6 has the long form of each):
@@ -175,9 +182,15 @@ Services run only when enabled (the gateway's `-services` or `LOCALAWS_SERVICES`
   `Engines (docker)` runs the gateway with `-engines docker` on the runner's daemon and drives RDS Postgres,
   ElastiCache Valkey and a three-broker MSK cluster with the real SDK (`internal/engines/docker/e2e_test.go`); it
   fails unless all three cases ran and nothing with its owner label is left.
-- `publish-plugin.yml` publishes `cmd/pack` at each `vX.Y.Z` release as the registry plugin
-  `localcloud-io/cloud/aws/pack`, signed keylessly as that workflow at the tag, then asks
-  localcloud-io/localcloud to rebuild its plugin index (`plugin-released`).
+  `Plugin artifacts` builds every plugin for each platform and publishes it to a local layout with a throwaway key.
+  `E2E (kind)` runs `make e2e-plugins`'s test (the three cluster-providers plugins on scratch kind clusters) and
+  `E2E (eks module)` the eks module's `TestClusterAddonOnPlainKind` and the provider's `TestConformance`; each fails
+  unless every case passed and no `scratch-lca-e2e` container is left.
+- `publish-plugin.yml` publishes, from one matrix at each `vX.Y.Z` release, `cmd/pack`
+  (`localcloud-io/cloud/aws/pack`), `plugins/localaws` (`localcloud-io/cluster/addon/localaws`), `eks/plugins/eks`
+  (`localcloud-io/cluster/addon/eks`) and `eks/plugins/kind-aws` (`localcloud-io/cluster/provider/kind-aws`), signed
+  keylessly as that workflow at the tag, then asks localcloud-io/localcloud to rebuild its plugin index
+  (`plugin-released`). A new plugin also needs an entry in localcloud's `catalog.yaml` to be listed.
 - `pr-title.yml` requires a Conventional Commit title: it is the changelog entry and the bump.
 - Releases are release-please's (`release-please.yml`): merging its `chore(main): release X.Y.Z` pull
   request tags and calls `release.yml`, which runs `go-release.yml` with GoReleaser (`.goreleaser.yaml`):
@@ -199,5 +212,5 @@ Services run only when enabled (the gateway's `-services` or `LOCALAWS_SERVICES`
   test that would have caught it.
 - The eks module's unit tests need no cluster; its add-ons are proved on real clusters. `eks/e2e`
   (`TestClusterAddonOnPlainKind`, `TestClusterAddonOnK3s`) and `eks/provider`'s `TestConformance`
-  (cluster-providers' suite) skip unless `LOCALCLOUD_EKS_E2E=1` and are not in CI yet; run them with `make e2e-eks`,
-  which needs docker and kind and makes and deletes its own clusters.
+  (cluster-providers' suite) skip unless `LOCALCLOUD_EKS_E2E=1`; CI runs them (`E2E (eks module)`, `E2E (kind)`).
+  Locally, `make e2e-eks` and `make e2e-plugins` need docker and kind and make and delete their own clusters.

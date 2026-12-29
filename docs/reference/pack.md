@@ -24,8 +24,11 @@ Every option is optional. localcloud passes them from its configuration; the def
 | `endpoint` | `http://localhost:<port>` | the URL clients use |
 | `node-port` | `30566` | on Kubernetes, the Service's node port, which localcloud maps to the host port |
 | `engines` | `false` | `true` runs RDS, ElastiCache and MSK engines: as containers on the session's Docker daemon, or in the Kubernetes cluster (see below) |
+| `engines-host-ports` | `4510-4559` | on Kubernetes, the host ports the node maps to `engines-node-ports`, one for one (the gateway's `-engines-host-ports`); `none` with `engines-node-ports: none` for no host pool, every engine reached in the cluster only |
+| `engines-node-ports` | `30510-30559` | on Kubernetes, the NodePorts the engines' endpoints get (`-engines-node-ports`); the same size as `engines-host-ports`, or `none` |
 
-An unknown option, a port outside 1 to 65535, an `engines` value that is not a boolean or an unknown service is
+An unknown option, a port outside 1 to 65535, an `engines` value that is not a boolean, a port pool that is not
+`first-last` or `none` (or two pools of different sizes) or an unknown service is
 refused before anything is made.
 
 ### `engines`

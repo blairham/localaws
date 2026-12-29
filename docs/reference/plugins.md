@@ -1,0 +1,107 @@
+# The plugins
+
+Each release publishes four plugins to `ghcr.io/localcloud-io` at the release's version, signed keylessly by
+`publish-plugin.yml` at the tag (`blairham/plugin-registry`):
+
+| Address | Family | Source | Name |
+|---|---|---|---|
+| `localcloud-io/cloud/aws/pack` | `cloud-pack-aws` | `cmd/pack` | the AWS pack ([its reference](pack.md)) |
+| `localcloud-io/cluster/addon/localaws` | `cluster-addon` | `plugins/localaws` | add-on `localaws` |
+| `localcloud-io/cluster/addon/eks` | `cluster-addon` | `eks/plugins/eks` | add-on `eks` |
+| `localcloud-io/cluster/provider/kind-aws` | `cluster-provider` | `eks/plugins/kind-aws` | provider `kind-aws` |
+
+The last three speak [cluster-providers](https://github.com/blairham/cluster-providers)' plugin protocol, so any host
+of it (kind-compose, through its runtime) installs them. Each installs, by default, the image of its own version:
+`ghcr.io/localcloud-io/localcloud-aws:<version>` (localaws) or `ghcr.io/localcloud-io/localcloud-aws-eks:<version>`
+(eks, kind-aws). A build that is not a release (`make plugins`) installs the `:dev` images (`make image image-eks`).
+
+## Trust
+
+A host runs only what it has verified. kind-compose trusts this organization's plugins with this entry:
+
+```yaml
+trust:
+  - namespace: localcloud-io
+    issuer: https://token.actions.githubusercontent.com
+    identity: '^https://github\.com/localcloud-io/[^/]+/\.github/workflows/publish-plugin\.yml@refs/tags/'
+    index: ghcr.io/localcloud-io/registry-index:latest
+    indexIdentity: '^https://github\.com/localcloud-io/localcloud/\.github/workflows/index\.yml@refs/heads/main$'
+```
+
+## `localaws`: the gateway in a cluster
+
+The pack's Kubernetes backend as an add-on: a Deployment and a NodePort Service in its namespace, the gateway's
+services selected at runtime, and with `engines` the gateway's ServiceAccount, namespaced Roles and cert-manager
+([the pack's reference](pack.md#engines) lists each rule). Everything it makes carries
+`app.kubernetes.io/managed-by=<owner>`, the host's owner.
+
+| Option | Default | What it does |
+|---|---|---|
+| `image` | `ghcr.io/localcloud-io/localcloud-aws:<version>` | the gateway image |
+| `namespace` | `localcloud-aws` | the gateway's namespace; the engines run in `<namespace>-engines` (`localcloud-aws-engines` by default). A DNS label of at most 55 characters |
+| `region` | `us-east-1` | the region the outputs name (the gateway serves every region) |
+| `services` | every service | the services the gateway runs |
+| `nodePort` | `30566` | the gateway Service's node port, which the cluster's provider maps to the host (kind: `4566` to `30566`) |
+| `engines` | `false` | run RDS, ElastiCache and MSK engines in the cluster (the gateway's `-engines kube`) |
+| `enginesHostPorts` | `4510-4559` | the host ports the node maps to `enginesNodePorts`, one for one; `none` with `enginesNodePorts: none` for no host pool |
+| `enginesNodePorts` | `30510-30559` | the NodePorts the engines' endpoints get; the same size as `enginesHostPorts`, or `none` |
+
+- **Install** is idempotent and returns once the gateway answers its health check. It refuses, before any change, a
+  session that is not a Kubernetes cluster (`*cluster.UnsupportedError`: on Docker the pack runs the gateway), bad
+  options (`*cluster.OptionsError`, every problem at once), and a namespace it did not make (one without its owner's
+  label).
+- **Status** reports the image as the version and one endpoint: `{Name: gateway, Namespace: <namespace>, Service:
+  gateway, Port: 4566}`.
+- **Uninstall** removes only what Install made: the gateway's and the engines' namespaces and Roles, after the
+  gateway has deleted its engines. cert-manager, which `engines` installs when the cluster has none, stays.
+- Storage is in memory: an uninstall or a restart loses the gateway's state.
+
+Its outputs follow from the options alone, prefix `localaws.`:
+
+| Output | Value |
+|---|---|
+| `localaws.endpoint` | `http://gateway.<namespace>.svc.cluster.local:4566` |
+| `localaws.region` | the `region` option |
+| `localaws.accessKeyId`, `localaws.secretAccessKey` | `test` (credentials are never checked) |
+
+and one service per enabled service, named for it, with a capability of the same name whose outputs are `endpoint`
+and `region`.
+
+## `eks`: kind-aws's add-ons on any cluster
+
+The eks module's `Cluster` add-on (the cluster add-ons: Pod Identity, the ECR and ALB stand-ins, metrics-server, as
+the config asks) and, when the config has data services, its `Services` add-on (RDS, ElastiCache, MSK, S3 and STS
+stand-ins, as a namespaced instance) in one.
+
+| Option | Default | What it does |
+|---|---|---|
+| `config` | every default | a `kind-aws.yml` file's contents ([the file](../eks/config.md)); `${VAR}` expands from the host's environment for the project |
+| `image` | `ghcr.io/localcloud-io/localcloud-aws-eks:<version>` | the eks image |
+| `namespace` | `eks-services` | the data services' namespace; not `kind-aws`, the cluster's own instance |
+
+- **Install** applies the cluster add-ons, then the data services. A session that is not a Kubernetes cluster, and
+  what the cluster add-ons cannot carry on this cluster, are refused with `*cluster.UnsupportedError` before any
+  change.
+- **Uninstall** removes the data services, then the cluster add-ons, and refuses while another services instance is
+  left on the cluster.
+- **Outputs** are the `Services` add-on's exactly (pinned by `eks/testdata/services-outputs.golden.json`), prefix
+  `KIND_AWS_`: per RDS instance `KIND_AWS_RDS_<NAME>_ENDPOINT` and `_PORT`, ElastiCache endpoints, MSK
+  bootstrap brokers, `KIND_AWS_S3_ENDPOINT` and `KIND_AWS_S3_<BUCKET>_NAME`, and a service per data service with its
+  capability. With no data services there are none.
+- S3 is the eks module's SeaweedFS stand-in. Using the gateway's S3 instead, when both are installed, is planned.
+
+## `kind-aws`: the provider
+
+The eks module's provider (`eks/provider`) under the name `kind-aws`: a kind cluster shaped like EKS, with the cluster
+add-ons installed. Its options are `eks/provider`'s (`config`, `image` and the rest its `Options` type lists);
+`image` defaults to the eks image of the plugin's version.
+
+## Proof
+
+CI's `E2E (kind)` job builds the three plugins and the images, and `eks/e2e`'s `TestPluginsOnKind` dials them over
+the plugin protocol through cluster-providers' runtime on scratch kind clusters: localaws's S3 and SQS from the
+runner, RDS Postgres from the host through the pool, ElastiCache Valkey, and MSK from a Job in the cluster; eks's
+Pod Identity, STS and S3 from a pod's role, an RDS instance from a pod, and outputs of the golden's shape; both
+uninstalled to nothing; then the kind-aws provider making and deleting a cluster of its own. Signature verification of
+a published plugin is the host's, and runs once a release has published them. `E2E (eks module)` runs the eks
+module's cluster add-on test on plain kind and cluster-providers' conformance suite against the provider.
