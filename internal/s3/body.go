@@ -202,11 +202,11 @@ func readChunks(br *bufio.Reader) ([]byte, *awsproto.Error) {
 		if err != nil || size < 0 {
 			return nil, bad("bad chunk size %q", sizeText)
 		}
-		data := make([]byte, size)
-		if _, err := io.ReadFull(br, data); err != nil {
-			return nil, bad("short chunk: %v", err)
+		// Copied, never allocated by the size the client declares: a chunk
+		// can only be as long as the body that is already read.
+		if n, err := io.CopyN(&out, br, size); err != nil || n != size {
+			return nil, bad("short chunk: %d of %d bytes", n, size)
 		}
-		out.Write(data)
 		if size == 0 {
 			return out.Bytes(), nil
 		}
