@@ -74,26 +74,56 @@ func (r Ref) String() string { return r.Service + "/" + r.Region + "/" + r.ID }
 
 // Spec is an engine to run.
 type Spec struct {
+	// Parameters are settings applied to the engine as the service would:
+	// RDS's DB parameter group (mysqld options, Postgres settings),
+	// ElastiCache's parameters, MSK's configuration (server.properties).
 	Parameters map[string]string
 	Ref
-	AuthToken  string
-	Username   string
-	Password   string
-	Database   string
-	Version    string
-	Kind       Kind
-	Hosts      []string
-	Nodes      int
+	// AuthToken is the password clients authenticate with (ElastiCache's
+	// AUTH token), when set.
+	AuthToken string
+	// Username and Password are the master user's (RDS); Database is the
+	// database created with the instance, if any.
+	Username string
+	Password string
+	Database string
+	// Version is the engine version as the service's API names it
+	// (Postgres "16.9", Valkey "8.0", MSK "3.9.x"); the driver picks the
+	// image that stands in for it.
+	Version string
+	Kind    Kind
+	// Hosts are the AWS-shaped host names the service gave the resource:
+	// RDS's endpoint; ElastiCache's primary then reader endpoint (or a
+	// cache cluster's one node); MSK's brokers in order. A driver that
+	// answers on those names (through the cluster's DNS) uses them; one
+	// that cannot returns its own addresses.
+	Hosts []string
+	// Nodes is how many nodes the engine runs: cache nodes (a primary and
+	// its replicas) or Kafka brokers. Zero is one.
+	Nodes int
+	// StorageGiB is the storage asked for, which a driver may use to size
+	// a volume.
 	StorageGiB int
-	Port       int32
-	TLS        bool
-	Plaintext  bool
+	// Port is the port clients use: the only one, or for an engine that
+	// serves plaintext and TLS (MSK's TLS_PLAINTEXT) the plaintext one.
+	Port int32
+	// TLSPort is the TLS port of an engine that serves both.
+	TLSPort int32
+	// TLS asks the engine to serve TLS to clients (ElastiCache's transit
+	// encryption, MSK's TLS listener).
+	TLS bool
+	// Plaintext asks the engine to also serve plaintext clients (MSK's
+	// TLS_PLAINTEXT and PLAINTEXT).
+	Plaintext bool
 }
 
 // Address is where a client reaches one node.
 type Address struct {
 	Host string
 	Port int32
+	// TLSPort is the node's TLS port when the engine serves plaintext on
+	// Port and TLS beside it; zero otherwise.
+	TLSPort int32
 }
 
 // Endpoint is where clients reach an engine: an address for each of

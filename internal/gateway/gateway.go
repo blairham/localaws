@@ -29,6 +29,7 @@ import (
 	"github.com/localcloud-io/localcloud-aws/internal/engines"
 	"github.com/localcloud-io/localcloud-aws/internal/events"
 	"github.com/localcloud-io/localcloud-aws/internal/iam"
+	"github.com/localcloud-io/localcloud-aws/internal/kafka"
 	"github.com/localcloud-io/localcloud-aws/internal/kinesis"
 	"github.com/localcloud-io/localcloud-aws/internal/kms"
 	"github.com/localcloud-io/localcloud-aws/internal/lambda"
@@ -49,6 +50,7 @@ const (
 	svcElastiCache    = "elasticache"
 	svcEvents         = "events"
 	svcIAM            = "iam"
+	svcKafka          = "kafka"
 	svcKinesis        = "kinesis"
 	svcKMS            = "kms"
 	svcLambda         = "lambda"
@@ -69,6 +71,7 @@ var Services = []string{
 	svcElastiCache,
 	svcEvents,
 	svcIAM,
+	svcKafka,
 	svcKinesis,
 	svcKMS,
 	svcLambda,
@@ -193,6 +196,9 @@ func (g *Gateway) build(name string) http.Handler {
 		return events.New(g.deliverEvent)
 	case svcIAM:
 		return iam.New()
+	case svcKafka:
+		// Engines start on CreateCluster, never here; Close deletes them.
+		return kafka.New(g.engines)
 	case svcKinesis:
 		return kinesis.New()
 	case svcKMS:

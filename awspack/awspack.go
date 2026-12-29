@@ -60,6 +60,7 @@ var descriptions = map[string]string{
 	"elasticache":    "ElastiCache Valkey and Redis OSS caches (engines need a driver)",
 	"events":         "EventBridge buses, rules and targets",
 	"iam":            "IAM users, roles, groups and policies (stored, not enforced)",
+	"kafka":          "MSK provisioned Kafka clusters (engines need a driver)",
 	"kinesis":        "Kinesis Data Streams",
 	"kms":            "KMS keys with real cryptography",
 	"lambda":         "Lambda functions from zip packages",
