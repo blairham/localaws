@@ -30,7 +30,7 @@ require (
 	github.com/blairham/stack-spec v0.4.0
 	github.com/localcloud-io/localcloud-aws/eks v0.0.0
 	github.com/localcloud-io/localcloud/pack v0.0.0
-	github.com/twmb/franz-go v1.22.5
+	github.com/twmb/franz-go v1.22.3
 	k8s.io/api v0.38.0
 	k8s.io/apimachinery v0.38.0
 	k8s.io/client-go v0.38.0
@@ -70,7 +70,7 @@ require (
 	github.com/hashicorp/go-plugin v1.8.0 // indirect
 	github.com/hashicorp/yamux v0.1.2 // indirect
 	github.com/jessevdk/go-flags v1.6.1 // indirect
-	github.com/klauspost/compress v1.20.5 // indirect
+	github.com/klauspost/compress v1.20.3 // indirect
 	github.com/mattn/go-colorable v0.1.15 // indirect
 	github.com/mattn/go-isatty v0.0.22 // indirect
 	github.com/moby/spdystream v0.5.1 // indirect
