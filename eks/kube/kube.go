@@ -240,7 +240,7 @@ func (c *Client) WaitDeployment(ctx context.Context, ns, n string, timeout time.
 		if err != nil {
 			return false, err
 		}
-		return deploymentReady(d), nil
+		return DeploymentReady(d), nil
 	})
 	if err != nil {
 		return fmt.Errorf("waiting for deployment %s/%s: %w", ns, n, err)
@@ -248,7 +248,9 @@ func (c *Client) WaitDeployment(ctx context.Context, ns, n string, timeout time.
 	return nil
 }
 
-func deploymentReady(d *appsv1.Deployment) bool {
+// DeploymentReady reports whether d has every replica ready on its current
+// revision, and no other.
+func DeploymentReady(d *appsv1.Deployment) bool {
 	want := int32(1)
 	if d.Spec.Replicas != nil {
 		want = *d.Spec.Replicas
@@ -256,6 +258,17 @@ func deploymentReady(d *appsv1.Deployment) bool {
 	s := d.Status
 	return s.ObservedGeneration >= d.Generation && s.UpdatedReplicas == want && s.ReadyReplicas == want &&
 		s.Replicas == want
+}
+
+// StatefulSetReady reports whether s has every replica ready on its current
+// revision.
+func StatefulSetReady(s *appsv1.StatefulSet) bool {
+	want := int32(1)
+	if s.Spec.Replicas != nil {
+		want = *s.Spec.Replicas
+	}
+	return s.Status.ObservedGeneration >= s.Generation && s.Status.ReadyReplicas == want &&
+		s.Status.UpdatedReplicas == want
 }
 
 // WaitStatefulSet waits for a StatefulSet's replicas to be ready.
@@ -268,12 +281,7 @@ func (c *Client) WaitStatefulSet(ctx context.Context, ns, n string, timeout time
 		if err != nil {
 			return false, err
 		}
-		want := int32(1)
-		if s.Spec.Replicas != nil {
-			want = *s.Spec.Replicas
-		}
-		return s.Status.ObservedGeneration >= s.Generation && s.Status.ReadyReplicas == want &&
-			s.Status.UpdatedReplicas == want, nil
+		return StatefulSetReady(s), nil
 	})
 	if err != nil {
 		return fmt.Errorf("waiting for statefulset %s/%s: %w", ns, n, err)

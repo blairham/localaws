@@ -54,6 +54,37 @@ type associationsLock struct {
 // SIGHUP, or SIGPIPE when nothing reads its output any more); the lease is
 // released either way.
 func withLease(ctx context.Context, w io.Writer, c *kube.Client, change func(context.Context) error) error {
+	return holdLease(ctx, w, c, leaseOptions{signals: true}, change)
+}
+
+// leaseOptions say how holdLease holds the lease.
+type leaseOptions struct {
+	// signals cancels the change on a signal that would end the process: a
+	// command's. A server handles its own signals, and the handler's reset
+	// would take them from it.
+	signals bool
+	// optional runs the change without the lease on a cluster that has no
+	// kind-aws namespace, where the lease lives: no kind-aws change can
+	// hold it there.
+	optional bool
+}
+
+// errNoLeaseNamespace is the lease's create refused because its namespace
+// does not exist.
+var errNoLeaseNamespace = errors.New("the cluster has no " + Namespace + " namespace")
+
+// WithAssociationsLease runs change holding the associations lease, as
+// kind-aws's own installs and association changes do, for a long-running
+// process (eks/engines' driver in the gateway): it installs no signal
+// handler, and on a cluster without kind-aws's namespace, where no kind-aws
+// change can run, it runs change without the lease.
+func WithAssociationsLease(ctx context.Context, w io.Writer, c *kube.Client, change func(context.Context) error) error {
+	return holdLease(ctx, w, c, leaseOptions{optional: true}, change)
+}
+
+func holdLease(
+	ctx context.Context, w io.Writer, c *kube.Client, o leaseOptions, change func(context.Context) error,
+) error {
 	host, _ := os.Hostname() //nolint:errcheck // only names the holder
 	l := &associationsLock{
 		leases: c.CS.CoordinationV1().Leases(Namespace),
@@ -61,10 +92,15 @@ func withLease(ctx context.Context, w io.Writer, c *kube.Client, change func(con
 	}
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
-	defer cancelOnSignal(cancel)()
+	if o.signals {
+		defer cancelOnSignal(cancel)()
+	}
 	// Also after a failed acquire: a canceled request may have taken it.
 	defer l.release(context.WithoutCancel(ctx))
 	err := l.acquire(ctx, w)
+	if o.optional && errors.Is(err, errNoLeaseNamespace) {
+		return change(ctx)
+	}
 	if err == nil {
 		stop := l.keep(ctx, cancel)
 		err = change(ctx)
@@ -128,6 +164,10 @@ func (l *associationsLock) tryAcquire(ctx context.Context) (took bool, busy *coo
 		ObjectMeta: metav1.ObjectMeta{Name: associationsLease, Namespace: Namespace, Labels: labels("pod-identity")},
 		Spec:       l.spec(),
 	}, metav1.CreateOptions{FieldManager: kube.FieldManager})
+	if apierrors.IsNotFound(err) {
+		// A namespaced create is not found only for its namespace.
+		return false, nil, fmt.Errorf("%w: %w", errNoLeaseNamespace, err)
+	}
 	if !apierrors.IsAlreadyExists(err) {
 		return err == nil, nil, err
 	}

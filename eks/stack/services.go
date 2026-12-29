@@ -85,17 +85,32 @@ func InstallServices(
 	if in.Namespace == Namespace {
 		return errDefaultInstance
 	}
+	output.Progress(w, "installing services into namespace %s", in.Namespace)
+	if msg := EKSCoreDNSWarning(ctx, c); msg != "" && in.Corefile == nil {
+		output.Progress(w, "%s", msg)
+	}
+	if err := applyInstance(ctx, w, c, f, in, records...); err != nil {
+		return err
+	}
+	output.Progress(w, "waiting for the services to be ready")
+	if err := waitServices(ctx, c, in, f, 5*time.Minute); err != nil {
+		return err
+	}
+	return createBuckets(ctx, w, c, in, f)
+}
+
+// applyInstance is InstallServices up to its wait: the instance's stand-ins,
+// its CoreDNS section and its state, with records.
+func applyInstance(
+	ctx context.Context, w io.Writer, c *kube.Client, f *config.File, in Instance, records ...runtime.Object,
+) error {
 	if err := f.ValidateSecrets(); err != nil {
 		return err
 	}
-	output.Progress(w, "installing services into namespace %s", in.Namespace)
 	eps := dataEndpoints(f)
 	// Refuse a name another instance owns before anything is applied.
 	if err := checkSection(ctx, c, in.Namespace, rewriteBlock(in, eps)); err != nil {
 		return err
-	}
-	if msg := EKSCoreDNSWarning(ctx, c); msg != "" && in.Corefile == nil {
-		output.Progress(w, "%s", msg)
 	}
 	created, err := ensureNamespace(ctx, w, c, in.Namespace)
 	if err != nil {
@@ -107,14 +122,7 @@ func InstallServices(
 	if err := corednsRewrite(ctx, w, c, in, eps); err != nil {
 		return err
 	}
-	if err := c.Apply(ctx, w, append([]runtime.Object{stateObject(in, f, created, eps)}, records...)...); err != nil {
-		return err
-	}
-	output.Progress(w, "waiting for the services to be ready")
-	if err := waitServices(ctx, c, in, f, 5*time.Minute); err != nil {
-		return err
-	}
-	return createBuckets(ctx, w, c, in, f)
+	return c.Apply(ctx, w, append([]runtime.Object{stateObject(in, f, created, eps)}, records...)...)
 }
 
 // applyServices applies the instance's CA, when a stand-in serves TLS, and
@@ -224,32 +232,13 @@ func waitServices(ctx context.Context, c *kube.Client, in Instance, f *config.Fi
 }
 
 // waitStandIns waits for each of f's stand-ins in the instance to be ready.
-func waitStandIns( //nolint:gocognit // as kind-aws wrote it; split it when it next changes
-	ctx context.Context, c *kube.Client, in Instance, f *config.File, timeout time.Duration,
-) error {
-	for _, r := range f.RDS {
-		if err := c.WaitStatefulSet(ctx, in.Namespace, r.ServiceName(), timeout); err != nil {
-			return err
+func waitStandIns(ctx context.Context, c *kube.Client, in Instance, f *config.File, timeout time.Duration) error {
+	for _, s := range StandIns(f) {
+		wait := c.WaitDeployment
+		if s.Kind == kindStatefulSet {
+			wait = c.WaitStatefulSet
 		}
-	}
-	for _, e := range f.ElastiCache {
-		if e.ClusterModeEnabled() {
-			if err := c.WaitStatefulSet(ctx, in.Namespace, e.ServiceName(), timeout); err != nil {
-				return err
-			}
-			continue
-		}
-		if err := c.WaitDeployment(ctx, in.Namespace, e.ServiceName(), timeout); err != nil {
-			return err
-		}
-		if e.Replicas() > 0 {
-			if err := c.WaitDeployment(ctx, in.Namespace, e.ReaderServiceName(), timeout); err != nil {
-				return err
-			}
-		}
-	}
-	for _, m := range f.AllMSK() {
-		if err := c.WaitStatefulSet(ctx, in.Namespace, m.Name(), timeout); err != nil {
+		if err := wait(ctx, in.Namespace, s.Name, timeout); err != nil {
 			return err
 		}
 	}
