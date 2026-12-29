@@ -50,7 +50,14 @@ internal/kms/         JSON (TrentService); real crypto in crypto.go (the "lkms" 
 internal/lambda/      REST-JSON; runtime.go is the Lambda Runtime API and the pools of execution environments; executor.go runs them (ProcessExecutor: child processes, with the embedded bootstrap/ runtime clients for Node.js and Python)
 internal/logs/        JSON (Logs_20140328); filter.go is the filter-pattern engine (terms, %regex%, JSON); filters.go stores metric and subscription filters
 internal/secretsmanager/, internal/ssm/, internal/sts/
+internal/engines/     the Engines interface the data services (RDS, ...) run real engines through: Ensure, Status, Restart, Delete; None (no driver: every Create is refused, saying what is missing) and Fake (tests); stdlib only, a driver is handed in with gateway.WithEngines
+internal/rds/         query protocol; DB instances over engines (instances.go), subnet and parameter groups (groups.go, stored), engine versions (versions.go)
 ```
+
+A data service keeps its control-plane state itself and reports the engine's status (creating, then available), never
+an assumed one. Its constructor starts nothing; Create starts an engine, and Close (disable, reset) deletes them all.
+Each such service also gets a control-plane probe in `awspack/probes_test.go`, which the `Pack conformance` job runs
+against the image.
 
 ## Adding a service or an operation
 

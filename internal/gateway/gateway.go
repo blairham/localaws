@@ -25,12 +25,14 @@ import (
 	"github.com/localcloud-io/localcloud-aws/internal/console"
 	"github.com/localcloud-io/localcloud-aws/internal/dynamodb"
 	"github.com/localcloud-io/localcloud-aws/internal/ec2"
+	"github.com/localcloud-io/localcloud-aws/internal/engines"
 	"github.com/localcloud-io/localcloud-aws/internal/events"
 	"github.com/localcloud-io/localcloud-aws/internal/iam"
 	"github.com/localcloud-io/localcloud-aws/internal/kinesis"
 	"github.com/localcloud-io/localcloud-aws/internal/kms"
 	"github.com/localcloud-io/localcloud-aws/internal/lambda"
 	"github.com/localcloud-io/localcloud-aws/internal/logs"
+	"github.com/localcloud-io/localcloud-aws/internal/rds"
 	"github.com/localcloud-io/localcloud-aws/internal/s3"
 	"github.com/localcloud-io/localcloud-aws/internal/secretsmanager"
 	"github.com/localcloud-io/localcloud-aws/internal/sns"
@@ -49,6 +51,7 @@ const (
 	svcKMS            = "kms"
 	svcLambda         = "lambda"
 	svcLogs           = "logs"
+	svcRDS            = "rds"
 	svcS3             = "s3"
 	svcSecretsManager = "secretsmanager"
 	svcSNS            = "sns"
@@ -67,6 +70,7 @@ var Services = []string{
 	svcKMS,
 	svcLambda,
 	svcLogs,
+	svcRDS,
 	svcS3,
 	svcSecretsManager,
 	svcSNS,
@@ -87,12 +91,29 @@ type Gateway struct {
 	enabled  map[string]bool // the services running; see Enable and Disable
 	handlers map[string]http.Handler
 	queue    *sqs.Service // shared by SQS and SNS; see sharedQueue
+
+	// engines runs the data services' engines (RDS's databases, ...).
+	engines engines.Engines
+}
+
+// Option configures a Gateway.
+type Option func(*Gateway)
+
+// WithEngines runs the data services' engines (RDS, ElastiCache, MSK) on
+// drv. Without it they run on engines.None, which refuses every engine:
+// the control planes answer, and a Create says what is missing.
+func WithEngines(drv engines.Engines) Option {
+	return func(g *Gateway) { g.engines = drv }
 }
 
 // New returns a gateway serving the named services (all of them if none are named).
-func New(enabled []string, version string, log *slog.Logger) *Gateway {
+func New(enabled []string, version string, log *slog.Logger, opts ...Option) *Gateway {
 	g := &Gateway{
 		enabled: map[string]bool{}, version: version, started: time.Now(), log: log, console: console.Handler(),
+		engines: engines.None(),
+	}
+	for _, o := range opts {
+		o(g)
 	}
 	if len(enabled) == 0 {
 		enabled = Services
@@ -174,6 +195,10 @@ func (g *Gateway) build(name string) http.Handler {
 		return lambda.New(lambda.NewProcessExecutor())
 	case svcLogs:
 		return logs.New()
+	case svcRDS:
+		// Engines start on CreateDBInstance, never here; Close (disable,
+		// reset) deletes them.
+		return rds.New(g.engines)
 	case svcS3:
 		return s3.New()
 	case svcSecretsManager:
