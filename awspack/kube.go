@@ -137,26 +137,8 @@ func (k *kube) ensure(ctx context.Context, sp spec) error {
 		!apierrors.IsAlreadyExists(err) {
 		return fmt.Errorf("awspack: namespace %s: %w", namespace, err)
 	}
-	deps := k.c.AppsV1().Deployments(namespace)
-	if old, err := deps.Get(ctx, name, metav1.GetOptions{}); apierrors.IsNotFound(err) {
-		if _, err = deps.Create(ctx, dep, metav1.CreateOptions{}); err != nil {
-			return fmt.Errorf("awspack: the gateway's Deployment: %w", err)
-		}
-	} else if err != nil {
+	if err := k.ensureDeployment(ctx, dep, sp.Image); err != nil {
 		return fmt.Errorf("awspack: the gateway's Deployment: %w", err)
-	} else {
-		// The annotations follow every Install. The pod template changes,
-		// and so the pod rolls and its state is lost, only for a new image:
-		// a change of services is the gateway's runtime selection, which
-		// Install makes next, and rewriting the starting services here
-		// would roll the pod for it.
-		old.Annotations = dep.Annotations
-		if cs := old.Spec.Template.Spec.Containers; len(cs) != 1 || cs[0].Image != sp.Image {
-			old.Spec.Template.Spec.Containers = dep.Spec.Template.Spec.Containers
-		}
-		if _, err := deps.Update(ctx, old, metav1.UpdateOptions{}); err != nil {
-			return fmt.Errorf("awspack: the gateway's Deployment: %w", err)
-		}
 	}
 	svcs := k.c.CoreV1().Services(namespace)
 	if old, err := svcs.Get(ctx, name, metav1.GetOptions{}); apierrors.IsNotFound(err) {
@@ -172,6 +154,29 @@ func (k *kube) ensure(ctx context.Context, sp spec) error {
 		}
 	}
 	return k.waitAvailable(ctx)
+}
+
+// ensureDeployment creates dep, or updates the one there. The annotations
+// follow every Install. The pod template changes, and so the pod rolls and
+// its state is lost, only for a new image: a change of services is the
+// gateway's runtime selection, which Install makes next, and rewriting the
+// starting services here would roll the pod for it.
+func (k *kube) ensureDeployment(ctx context.Context, dep *appsv1.Deployment, image string) error {
+	deps := k.c.AppsV1().Deployments(namespace)
+	old, err := deps.Get(ctx, name, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		_, err = deps.Create(ctx, dep, metav1.CreateOptions{})
+		return err
+	}
+	if err != nil {
+		return err
+	}
+	old.Annotations = dep.Annotations
+	if cs := old.Spec.Template.Spec.Containers; len(cs) != 1 || cs[0].Image != image {
+		old.Spec.Template.Spec.Containers = dep.Spec.Template.Spec.Containers
+	}
+	_, err = deps.Update(ctx, old, metav1.UpdateOptions{})
+	return err
 }
 
 // waitAvailable returns once the Deployment's newest pod is ready.
