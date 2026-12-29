@@ -70,6 +70,10 @@ resolving in the cluster through CoreDNS, and each endpoint on a NodePort from `
 | `kind-aws` (only when it exists) | `coordination.k8s.io` lease `pod-identity-associations` | get, update, delete | the stack's lease, so an apply never interleaves with kind-aws's own changes |
 | `kind-aws` (only when it exists) | `coordination.k8s.io` leases | create | taking that lease |
 
+The `kind-aws` Role is made only when that namespace exists at Install. Without the grant (no `kind-aws` namespace,
+or kind-aws installed after the gateway), the gateway applies its engines without the lease; installing again grants
+it.
+
 Changing `engines` rolls the gateway's pod (its flags and identity change); a change of services still does not.
 Turning the option off, or Uninstall, waits for the gateway to go (it deletes its engines as it stops), then removes
 the engines' instance with the session's identity (its CoreDNS section first), the namespace
