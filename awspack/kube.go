@@ -36,6 +36,24 @@ const (
 	annotationServices = "localcloud.io/aws-services"
 )
 
+// One S3 per cluster: the gateway's S3 auth config is the Secret s3-auth in
+// its namespace, mounted as a directory so an update reaches the pod (a
+// subPath mount never updates). The pack writes only localaws.json, the
+// identity Access hands out; the eks module, sharing this gateway's S3,
+// writes its own keys (eks-<namespace>.json, and auth.json, the merged
+// config the gateway reads). The data volume is where the gateway keeps
+// state on disk.
+const (
+	s3AuthSecret   = "s3-auth"
+	s3AuthVolume   = "s3-auth"
+	s3AuthDir      = "/etc/localaws/s3-auth"
+	s3AuthKey      = "localaws.json"
+	dataVolume     = "data"
+	dataDir        = "/var/lib/localaws"
+	s3AuthIdentity = `{"identities":[{"name":"localaws","accessKeyId":"` + credential +
+		`","secretAccessKey":"` + credential + `","admin":true}]}`
+)
+
 // kube runs the gateway as a Deployment and a NodePort Service.
 type kube struct {
 	c kubernetes.Interface
@@ -132,8 +150,14 @@ func (k *kube) objects(sp spec) (*corev1.Namespace, *appsv1.Deployment, *corev1.
 				ObjectMeta: metav1.ObjectMeta{Labels: labels()},
 				Spec: corev1.PodSpec{
 					SecurityContext: &corev1.PodSecurityContext{
-						RunAsNonRoot: &yes, RunAsUser: &uid,
+						RunAsNonRoot: &yes, RunAsUser: &uid, FSGroup: &uid,
 						SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
+					},
+					Volumes: []corev1.Volume{
+						{Name: s3AuthVolume, VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{
+							SecretName: s3AuthSecret, Optional: &yes,
+						}}},
+						{Name: dataVolume, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
 					},
 					Containers: []corev1.Container{{
 						Name:            name,
@@ -145,6 +169,10 @@ func (k *kube) objects(sp spec) (*corev1.Namespace, *appsv1.Deployment, *corev1.
 						// that restarts runs these until the next Install.
 						Env:   []corev1.EnvVar{{Name: "LOCALAWS_SERVICES", Value: strings.Join(sp.Services, ",")}},
 						Ports: []corev1.ContainerPort{{Name: portName, ContainerPort: containerPort}},
+						VolumeMounts: []corev1.VolumeMount{
+							{Name: s3AuthVolume, MountPath: s3AuthDir, ReadOnly: true},
+							{Name: dataVolume, MountPath: dataDir},
+						},
 						ReadinessProbe: &corev1.Probe{
 							ProbeHandler: corev1.ProbeHandler{HTTPGet: &corev1.HTTPGetAction{
 								Path: "/_localaws/health", Port: intstr.FromString(portName),
@@ -204,6 +232,9 @@ func (k *kube) ensure(ctx context.Context, sp spec) error {
 			return err
 		}
 	}
+	if err := k.ensureS3Auth(ctx); err != nil {
+		return err
+	}
 	if err := k.ensureDeployment(ctx, dep, sp.Image); err != nil {
 		return fmt.Errorf("awspack: the gateway's Deployment: %w", err)
 	}
@@ -249,12 +280,67 @@ func (k *kube) ensureDeployment(ctx context.Context, dep *appsv1.Deployment, ima
 	// A Deployment from before the option has no annotation: engines off.
 	enginesChanged := annotatedEngines(old) != annotatedEngines(dep)
 	old.Annotations = dep.Annotations
-	if cs := old.Spec.Template.Spec.Containers; len(cs) != 1 || cs[0].Image != image || enginesChanged {
+	if cs := old.Spec.Template.Spec.Containers; len(cs) != 1 || cs[0].Image != image || enginesChanged ||
+		!hasVolumes(&old.Spec.Template.Spec) {
 		old.Spec.Template.Spec.Containers = dep.Spec.Template.Spec.Containers
 		old.Spec.Template.Spec.ServiceAccountName = dep.Spec.Template.Spec.ServiceAccountName
+		old.Spec.Template.Spec.Volumes = dep.Spec.Template.Spec.Volumes
+		old.Spec.Template.Spec.SecurityContext = dep.Spec.Template.Spec.SecurityContext
 	}
 	_, err = deps.Update(ctx, old, metav1.UpdateOptions{})
 	return err
+}
+
+// hasVolumes is whether pod has the S3 auth config's directory and the data
+// volume mounted: a gateway installed by an older pack has neither, and gets
+// them in one roll.
+func hasVolumes(pod *corev1.PodSpec) bool {
+	if len(pod.Containers) != 1 {
+		return false
+	}
+	mounted := map[string]string{}
+	for _, m := range pod.Containers[0].VolumeMounts {
+		if m.SubPath == "" {
+			mounted[m.Name] = m.MountPath
+		}
+	}
+	var secret, data bool
+	for _, v := range pod.Volumes {
+		switch v.Name {
+		case s3AuthVolume:
+			secret = v.Secret != nil && v.Secret.SecretName == s3AuthSecret
+		case dataVolume:
+			data = true
+		}
+	}
+	return secret && data && mounted[s3AuthVolume] == s3AuthDir && mounted[dataVolume] == dataDir
+}
+
+// ensureS3Auth makes the Secret s3-auth if it is missing, and sets its
+// localaws.json, the identity Access hands out, leaving every other key
+// (the eks module's) as it is.
+func (k *kube) ensureS3Auth(ctx context.Context) error {
+	secrets := k.c.CoreV1().Secrets(k.gatewayNS())
+	s, err := secrets.Get(ctx, s3AuthSecret, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		_, err = secrets.Create(ctx, &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Name: s3AuthSecret, Namespace: k.gatewayNS(), Labels: k.labels()},
+			Data:       map[string][]byte{s3AuthKey: []byte(s3AuthIdentity)},
+		}, metav1.CreateOptions{})
+		if apierrors.IsAlreadyExists(err) {
+			return k.ensureS3Auth(ctx)
+		}
+	} else if err == nil && string(s.Data[s3AuthKey]) != s3AuthIdentity {
+		if s.Data == nil {
+			s.Data = map[string][]byte{}
+		}
+		s.Data[s3AuthKey] = []byte(s3AuthIdentity)
+		_, err = secrets.Update(ctx, s, metav1.UpdateOptions{})
+	}
+	if err != nil {
+		return fmt.Errorf("awspack: the Secret %s: %w", s3AuthSecret, err)
+	}
+	return nil
 }
 
 // annotatedEngines is the engines option d was installed with.
@@ -357,8 +443,15 @@ func (k *kube) serviceProxy(ctx context.Context, method, path string, body []byt
 
 func (k *kube) remove(ctx context.Context) error {
 	gw := k.gatewayNS()
+	// The namespace's deletion takes it too; deleted first, it is gone
+	// at once, so nothing reads the S3 auth config of a gateway being
+	// removed.
+	err := k.c.CoreV1().Secrets(gw).Delete(ctx, s3AuthSecret, metav1.DeleteOptions{})
+	if err != nil && !apierrors.IsNotFound(err) {
+		return fmt.Errorf("awspack: deleting the Secret %s: %w", s3AuthSecret, err)
+	}
 	fg := metav1.DeletePropagationForeground
-	err := k.c.CoreV1().Namespaces().Delete(ctx, gw, metav1.DeleteOptions{PropagationPolicy: &fg})
+	err = k.c.CoreV1().Namespaces().Delete(ctx, gw, metav1.DeleteOptions{PropagationPolicy: &fg})
 	if err != nil && !apierrors.IsNotFound(err) && !apierrors.IsConflict(err) {
 		return fmt.Errorf("awspack: deleting namespace %s: %w", gw, err)
 	}

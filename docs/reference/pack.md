@@ -82,6 +82,14 @@ pod runs as non-root on a read-only filesystem, with every capability dropped, a
 `/_localaws/health` answers. The pack reaches the gateway through the API server's service proxy, so it needs no
 host port of its own. Uninstall deletes the namespace and waits until it is gone.
 
+The namespace also holds the Secret `s3-auth`, the gateway's S3 auth config, mounted read-only as the directory
+`/etc/localaws/s3-auth` (optional, and whole, so an update reaches the running pod), and the pod has a data volume
+(an `emptyDir`) at `/var/lib/localaws` and `fsGroup` 65532. The pack writes only the Secret's `localaws.json`, the
+identity Access hands out (`test`/`test`, all of S3), and leaves every other key alone: the eks module, when it shares
+this gateway's S3, writes its own (`eks-<namespace>.json`, and `auth.json`, the merged config). A gateway installed by
+an older pack gets the Secret and the volumes in one roll at its next Install. The Deployment `gateway`, labeled
+`app.kubernetes.io/name=gateway`, and the Secret with `localaws.json` are what the eks module looks for.
+
 **On Docker:** one container named `localcloud-aws`, publishing the port on `127.0.0.1` only and labeled
 `io.localcloud.managed-by=localcloud`. The image is pulled only when the daemon does not have it, so an image built
 on this machine (`make image` tags `localcloud-aws:dev`) is used as it is. A container of that name without the label
