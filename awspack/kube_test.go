@@ -233,7 +233,7 @@ func TestKubeEngines(t *testing.T) {
 	}
 	pod := gatewayPod(ctx, t, f)
 	if args := strings.Join(pod.Containers[0].Args, " "); !strings.Contains(args, "-engines kube") ||
-		pod.ServiceAccountName != serviceAccount {
+		strings.Contains(args, "ports") || pod.ServiceAccountName != serviceAccount {
 		t.Errorf("the gateway runs %q as %q", args, pod.ServiceAccountName)
 	}
 	if _, err := f.c.CoreV1().Namespaces().Get(ctx, enginesNamespace, metav1.GetOptions{}); err != nil {
@@ -289,6 +289,23 @@ func gatewayPod(ctx context.Context, t *testing.T, f *fakeKube) corev1.PodSpec {
 		t.Fatal(err)
 	}
 	return d.Spec.Template.Spec
+}
+
+// The engines' pools reach the gateway as its flags when they are set.
+func TestKubeEnginesPools(t *testing.T) {
+	t.Parallel()
+	k, f := newFakeKube(t)
+	ctx := context.Background()
+	if _, err := packOn(k).Install(ctx, fakeSession{}, pack.Request{Options: map[string]string{
+		"engines": "true", "engines-host-ports": "none", "engines-node-ports": "none",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	args := strings.Join(gatewayPod(ctx, t, f).Containers[0].Args, " ")
+	if !strings.Contains(args, "-engines kube") ||
+		!strings.Contains(args, "-engines-host-ports none -engines-node-ports none") {
+		t.Errorf("the gateway runs %q", args)
+	}
 }
 
 // Without kind-aws's namespace there is no lease to take, and no Role for it.

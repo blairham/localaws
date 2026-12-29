@@ -375,10 +375,23 @@ func TestParsePortRange(t *testing.T) {
 	if r, err := ParsePortRange("4510-4559"); err != nil || r != DefaultHostPorts || r.Size() != 50 {
 		t.Errorf("4510-4559 = %+v, %v", r, err)
 	}
-	for _, bad := range []string{"", "4510", "4559-4510", "0-1", "a-b", "1-70000"} {
+	if r, err := ParsePortRange("none"); err != nil || r != NoPorts || r.Size() != 0 || r.String() != "none" {
+		t.Errorf("none = %+v (size %d, %q), %v", r, r.Size(), r, err)
+	}
+	for _, bad := range []string{"", "4510", "4559-4510", "0-1", "a-b", "1-70000", "None", "none-1"} {
 		if _, err := ParsePortRange(bad); err == nil {
 			t.Errorf("%q was accepted", bad)
 		}
+	}
+}
+
+// With no pool, no endpoint gets a NodePort or a host address: the engine is
+// reached in the cluster only.
+func TestNoPortsAllocatesNone(t *testing.T) {
+	d := &Driver{opts: Options{NodePorts: NoPorts, HostPorts: NoPorts, HostAddress: "127.0.0.1"}}
+	got := d.allocate([]HostPort{{Name: "a.example.dev", Port: 5432}}, nil)
+	if got[0].NodePort != 0 || got[0].Address != "" {
+		t.Errorf("allocated %+v from no pool", got[0])
 	}
 }
 

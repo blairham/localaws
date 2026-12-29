@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	kubeengines "github.com/localcloud-io/localcloud-aws/eks/engines"
 	"github.com/localcloud-io/localcloud-aws/internal/gateway"
 )
 
@@ -73,8 +74,14 @@ func TestParseEngines(t *testing.T) {
 		k.enginesNamespace != "eng" || k.enginesHostAddress != "192.0.2.1" {
 		t.Errorf("-engines kube = %+v, %v", k, err)
 	}
+	if n, nerr := parse([]string{
+		"-engines", "kube", "-engines-host-ports", "none", "-engines-node-ports", "none",
+	}, io.Discard); nerr != nil || n.hostPorts != kubeengines.NoPorts || n.nodePorts.String() != "none" {
+		t.Errorf("no host port pool = %+v, %v", n, nerr)
+	}
 	for _, bad := range [][]string{
 		{"-engines", "podman"},
+		{"-engines", "kube", "-engines-host-ports", "none"},
 		{"-engines", "kube", "-engines-host-ports", "5000-5001"},
 		{"-engines", "kube", "-engines-node-ports", "nope"},
 	} {

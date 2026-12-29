@@ -26,8 +26,8 @@ gateway version
 | `-engines-owner` | the host name | the owner label on this gateway's engine containers; two gateways on one daemon need different owners |
 | `-engines-namespace` | `localcloud-aws-engines` | the namespace `-engines kube` runs the engines in |
 | `-engines-state-namespace` | `localcloud-aws` | the namespace `-engines kube` keeps its state Secret in: the gateway's |
-| `-engines-host-ports` | `4510-4559` | the host ports the cluster's node maps to `-engines-node-ports`, one for one |
-| `-engines-node-ports` | `30510-30559` | the NodePorts `-engines kube` gives the engines' endpoints; the same size as the host pool |
+| `-engines-host-ports` | `4510-4559` | the host ports the cluster's node maps to `-engines-node-ports`, one for one; `none` (with `-engines-node-ports none`) for no host pool, every engine reached in the cluster only |
+| `-engines-node-ports` | `30510-30559` | the NodePorts `-engines kube` gives the engines' endpoints; the same size as the host pool, or `none` |
 | `-engines-host-address` | `127.0.0.1` | where the host reaches the host ports, in the addresses `-engines kube` reports |
 
 A leading `serve` is accepted and ignored, for scripts written for the old `localaws serve`.

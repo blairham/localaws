@@ -42,6 +42,7 @@ import (
 	"github.com/blairham/stack-spec/engine"
 	"github.com/localcloud-io/localcloud/pack"
 
+	kubeengines "github.com/localcloud-io/localcloud-aws/eks/engines"
 	"github.com/localcloud-io/localcloud-aws/internal/gateway"
 )
 
@@ -65,9 +66,42 @@ const (
 )
 
 // Options are the Install options the pack takes; see the package doc.
-var Options = []string{"image", optPort, "endpoint", "node-port", "engines"}
+var Options = []string{"image", optPort, "endpoint", "node-port", "engines", optHostPorts, optNodePorts}
 
-const optPort = "port"
+const (
+	optPort      = "port"
+	optHostPorts = "engines-host-ports"
+	optNodePorts = "engines-node-ports"
+)
+
+// enginePools checks the engines' host and NodePort pools as the gateway's
+// -engines-host-ports and -engines-node-ports do ("first-last", or none),
+// an empty one being the gateway's default, and returns them in the
+// gateway's form: empty for a default, so the gateway's own applies.
+func enginePools(host, node string) (string, string, error) {
+	h, n := kubeengines.DefaultHostPorts, kubeengines.DefaultNodePorts
+	var err error
+	if host != "" {
+		if h, err = kubeengines.ParsePortRange(host); err != nil {
+			return "", "", fmt.Errorf("awspack: option %s: %w", optHostPorts, err)
+		}
+	}
+	if node != "" {
+		if n, err = kubeengines.ParsePortRange(node); err != nil {
+			return "", "", fmt.Errorf("awspack: option %s: %w", optNodePorts, err)
+		}
+	}
+	if h.Size() != n.Size() {
+		return "", "", fmt.Errorf("awspack: options %s %s and %s %s differ in size", optHostPorts, h, optNodePorts, n)
+	}
+	if host != "" {
+		host = h.String()
+	}
+	if node != "" {
+		node = n.String()
+	}
+	return host, node, nil
+}
 
 var descriptions = map[string]string{
 	"dynamodb":       "DynamoDB tables, items, queries and transactions",
@@ -128,6 +162,10 @@ type spec struct {
 	// daemon (the gateway's -engines docker, with the socket mounted), or
 	// in the cluster (-engines kube).
 	Engines bool
+	// HostPorts and NodePorts are the engines' host port and NodePort
+	// pools on Kubernetes (-engines-host-ports, -engines-node-ports):
+	// "first-last" or "none", empty for the gateway's defaults.
+	HostPorts, NodePorts string
 }
 
 func backendFor(ctx context.Context, s cluster.Session) (backend, error) {
@@ -190,9 +228,17 @@ func (p *Pack) specFor(r pack.Request) (spec, error) {
 				return sp, fmt.Errorf("awspack: option engines=%q: true or false", v)
 			}
 			sp.Engines = b
+		case optHostPorts:
+			sp.HostPorts = v
+		case optNodePorts:
+			sp.NodePorts = v
 		default:
 			return sp, fmt.Errorf("awspack: no option %q (%s)", k, strings.Join(Options, ", "))
 		}
+	}
+	var err error
+	if sp.HostPorts, sp.NodePorts, err = enginePools(sp.HostPorts, sp.NodePorts); err != nil {
+		return sp, err
 	}
 	if sp.Image == "" {
 		return sp, errors.New("awspack: option image is empty")

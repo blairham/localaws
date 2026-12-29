@@ -69,10 +69,36 @@ func TestAddonDriverDefaultsAndRefusals(t *testing.T) {
 	}
 	_, err := d.Open(t.Context(), &AddonOptions{
 		Namespace: "Not_A_Label", Services: []string{"s3", "nope"}, NodePort: 70000,
+		EnginesHostPorts: "none",
 	}, cluster.Settings{Owner: testOwner})
 	var oe *cluster.OptionsError
-	if !errors.As(err, &oe) || len(oe.Problems) != 3 {
-		t.Errorf("bad options: %v, want an OptionsError with three problems", err)
+	if !errors.As(err, &oe) || len(oe.Problems) != 4 {
+		t.Errorf("bad options: %v, want an OptionsError with four problems", err)
+	}
+}
+
+// The engines' pools are checked as the gateway checks them, and reach its
+// spec in the gateway's form.
+func TestAddonEnginesPools(t *testing.T) {
+	t.Parallel()
+	a := openAddon(t, &AddonOptions{Engines: true, EnginesHostPorts: "none", EnginesNodePorts: " none"})
+	if sp := a.spec(); sp.HostPorts != "none" || sp.NodePorts != "none" {
+		t.Errorf("spec pools %q %q", sp.HostPorts, sp.NodePorts)
+	}
+	if sp := openAddon(t, &AddonOptions{}).spec(); sp.HostPorts != "" || sp.NodePorts != "" {
+		t.Errorf("default pools %q %q, want the gateway's (empty)", sp.HostPorts, sp.NodePorts)
+	}
+	for _, o := range []AddonOptions{
+		{EnginesHostPorts: "4510"},
+		{EnginesNodePorts: "a-b"},
+		{EnginesHostPorts: "5000-5001"},
+		{EnginesHostPorts: "none", EnginesNodePorts: "30510-30511"},
+	} {
+		_, err := AddonDriver("v1.2.3").Open(t.Context(), &o, cluster.Settings{Owner: testOwner})
+		var oe *cluster.OptionsError
+		if !errors.As(err, &oe) || len(oe.Problems) != 1 || !strings.Contains(oe.Problems[0], "engines-") {
+			t.Errorf("%+v: %v, want one problem naming the option", o, err)
+		}
 	}
 }
 

@@ -8,17 +8,27 @@ EKS_IMAGE ?= localcloud-aws-eks:$(VERSION)
 # `go test ./...` at the root reaches only the first.
 MODULES := . eks
 
-.PHONY: all build image image-eks test e2e-eks fmt vet tidy clean check run ui ui-dev ui-test conformance
+.PHONY: all build plugins image image-eks test e2e-eks e2e-plugins fmt vet tidy clean check run ui ui-dev ui-test conformance
 
 all: build
 
 # dist/gateway (the server the image runs) and dist/pack (the plugin localcloud
-# launches).
-build:
+# launches), and the cluster-providers plugins.
+build: plugins
 	@mkdir -p $(DIST_DIR)
 	go build $(LDFLAGS) -o $(DIST_DIR)/gateway ./cmd/gateway
 	go build $(LDFLAGS) -o $(DIST_DIR)/pack ./cmd/pack
 	cd eks && go build $(LDFLAGS) -o ../$(DIST_DIR)/eks ./cmd/eks
+
+# The cluster-providers plugins, named for their addresses' last segment:
+# dist/plugins/localaws (cluster/addon/localaws), eks (cluster/addon/eks) and
+# kind-aws (cluster/provider/kind-aws). An untagged build installs the :dev
+# images (make image image-eks).
+plugins:
+	@mkdir -p $(DIST_DIR)/plugins
+	go build $(LDFLAGS) -o $(DIST_DIR)/plugins/localaws ./plugins/localaws
+	cd eks && go build $(LDFLAGS) -o ../$(DIST_DIR)/plugins/eks ./plugins/eks
+	cd eks && go build $(LDFLAGS) -o ../$(DIST_DIR)/plugins/kind-aws ./plugins/kind-aws
 
 run: build
 	./$(DIST_DIR)/gateway
@@ -58,6 +68,12 @@ test:
 # docker, kind and make image-eks. They skip unless LOCALCLOUD_EKS_E2E=1.
 e2e-eks: image-eks
 	cd eks && LOCALCLOUD_EKS_E2E=1 go test -count=1 -v -timeout 60m ./e2e ./provider -run 'TestClusterAddon|TestConformance'
+
+# The three plugins end to end on scratch kind clusters (scratch-lca-e2e*),
+# made and deleted through cluster-providers' runtime: CI's E2E (kind) job.
+e2e-plugins: image image-eks plugins
+	cd eks && LOCALCLOUD_EKS_E2E=1 LOCALCLOUD_PLUGINS_E2E_DIR=$(CURDIR)/$(DIST_DIR)/plugins \
+		go test -count=1 -v -timeout 80m ./e2e -run '^TestPluginsOnKind$$'
 
 # The pack against localcloud's conformance suite, in process and dialed, on
 # this machine's docker with the image `make image` built. CI's Pack

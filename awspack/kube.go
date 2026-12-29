@@ -165,6 +165,14 @@ func (k *kube) objects(sp spec) (*corev1.Namespace, *appsv1.Deployment, *corev1.
 		pod.ServiceAccountName = serviceAccount
 		pod.Containers[0].Args = append(pod.Containers[0].Args, "-engines", "kube",
 			"-engines-namespace", k.enginesNS(), "-engines-state-namespace", gw)
+		// Only when asked for, so an installation on the defaults keeps
+		// its pod's spec (and is not rolled) across this pack's upgrade.
+		if sp.HostPorts != "" {
+			pod.Containers[0].Args = append(pod.Containers[0].Args, "-engines-host-ports", sp.HostPorts)
+		}
+		if sp.NodePorts != "" {
+			pod.Containers[0].Args = append(pod.Containers[0].Args, "-engines-node-ports", sp.NodePorts)
+		}
 	}
 	svc := &corev1.Service{
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: gw, Labels: labels()},

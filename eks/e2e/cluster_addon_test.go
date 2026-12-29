@@ -42,7 +42,7 @@ import (
 // nothing of kind-aws's left.
 func TestClusterAddonOnPlainKind(t *testing.T) {
 	e := setup(t)
-	const name, kubeContext = "kae2e-addon", "kind-kae2e-addon"
+	const name, kubeContext = "scratch-lca-e2e-addon", "kind-scratch-lca-e2e-addon"
 	kubeconfig := filepath.Join(e.dir, "addon-kubeconfig")
 	t.Cleanup(func() {
 		e.run(t, 5*time.Minute, "kind", "delete", "cluster", "--name", name, "--kubeconfig", kubeconfig)
@@ -79,7 +79,7 @@ func TestClusterAddonOnPlainKind(t *testing.T) {
 // coredns-custom extension point).
 func TestClusterAddonOnK3s(t *testing.T) {
 	e := setup(t)
-	const name = "kae2e-k3s"
+	const name = "scratch-lca-e2e-k3s"
 	p, err := k3s.New(
 		k3s.Options{},
 		kpcluster.Settings{Owner: "kind-aws-e2e", StateDir: filepath.Join(e.dir, "k3s-state")},

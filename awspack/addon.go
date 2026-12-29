@@ -48,6 +48,13 @@ type AddonOptions struct {
 	// (-engines kube), with the gateway's own ServiceAccount and namespaced
 	// Roles, installing cert-manager when the cluster has none.
 	Engines bool `yaml:"engines" long:"engines" description:"run RDS, ElastiCache and MSK engines in the cluster"`
+	// EnginesHostPorts and EnginesNodePorts are the engines' host port
+	// pool and the NodePorts mapped to it one for one (the gateway's
+	// -engines-host-ports and -engines-node-ports): "first-last", or none
+	// for both, every engine then reached in the cluster only. Empty is the
+	// gateway's 4510-4559 and 30510-30559.
+	EnginesHostPorts string `yaml:"enginesHostPorts" long:"engines-host-ports" value-name:"FIRST-LAST" description:"host ports the node maps to the engines' NodePorts, or none (default 4510-4559)"`
+	EnginesNodePorts string `yaml:"enginesNodePorts" long:"engines-node-ports" value-name:"FIRST-LAST" description:"NodePorts the engines' endpoints get, or none (default 30510-30559)"`
 }
 
 // AddonDriver returns the localaws add-on's driver: the gateway in a
@@ -101,6 +108,11 @@ func (d addonDriver) Open(_ context.Context, options any, s cluster.Settings) (a
 			problems = append(problems, fmt.Sprintf("no service %q (one of %s)", name, strings.Join(gateway.Services, ", ")))
 		}
 	}
+	if h, n, perr := enginePools(a.opts.EnginesHostPorts, a.opts.EnginesNodePorts); perr != nil {
+		problems = append(problems, strings.TrimPrefix(perr.Error(), "awspack: "))
+	} else {
+		a.opts.EnginesHostPorts, a.opts.EnginesNodePorts = h, n
+	}
 	if len(a.opts.Services) == 0 {
 		a.opts.Services = slices.Clone(gateway.Services)
 	}
@@ -139,6 +151,7 @@ func (a *localaws) spec() spec {
 	return spec{
 		Image: a.opts.Image, Endpoint: a.endpoint(), Services: a.opts.Services,
 		Port: containerPort, NodePort: a.opts.NodePort, Engines: a.opts.Engines,
+		HostPorts: a.opts.EnginesHostPorts, NodePorts: a.opts.EnginesNodePorts,
 	}
 }
 
