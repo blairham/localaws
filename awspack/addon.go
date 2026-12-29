@@ -39,6 +39,13 @@ type AddonOptions struct {
 	// Region is the region the outputs name; the gateway serves every
 	// region.
 	Region string `yaml:"region" long:"region" value-name:"REGION" description:"region the outputs name (default us-east-1)"`
+	// EnginesHostPorts and EnginesNodePorts are the engines' host port
+	// pool and the NodePorts mapped to it one for one (the gateway's
+	// -engines-host-ports and -engines-node-ports): "first-last", or none
+	// for both, every engine then reached in the cluster only. Empty is the
+	// gateway's 4510-4559 and 30510-30559.
+	EnginesHostPorts string `yaml:"enginesHostPorts" long:"engines-host-ports" value-name:"FIRST-LAST" description:"host ports the node maps to the engines' NodePorts, or none (default 4510-4559)"`
+	EnginesNodePorts string `yaml:"enginesNodePorts" long:"engines-node-ports" value-name:"FIRST-LAST" description:"NodePorts the engines' endpoints get, or none (default 30510-30559)"`
 	// Services are the services the gateway runs; empty means every one.
 	Services []string `yaml:"services" long:"service" value-name:"NAME" description:"service to run (repeatable; default every one)"`
 	// NodePort is the gateway Service's node port, which a cluster
@@ -48,13 +55,6 @@ type AddonOptions struct {
 	// (-engines kube), with the gateway's own ServiceAccount and namespaced
 	// Roles, installing cert-manager when the cluster has none.
 	Engines bool `yaml:"engines" long:"engines" description:"run RDS, ElastiCache and MSK engines in the cluster"`
-	// EnginesHostPorts and EnginesNodePorts are the engines' host port
-	// pool and the NodePorts mapped to it one for one (the gateway's
-	// -engines-host-ports and -engines-node-ports): "first-last", or none
-	// for both, every engine then reached in the cluster only. Empty is the
-	// gateway's 4510-4559 and 30510-30559.
-	EnginesHostPorts string `yaml:"enginesHostPorts" long:"engines-host-ports" value-name:"FIRST-LAST" description:"host ports the node maps to the engines' NodePorts, or none (default 4510-4559)"`
-	EnginesNodePorts string `yaml:"enginesNodePorts" long:"engines-node-ports" value-name:"FIRST-LAST" description:"NodePorts the engines' endpoints get, or none (default 30510-30559)"`
 }
 
 // AddonDriver returns the localaws add-on's driver: the gateway in a
