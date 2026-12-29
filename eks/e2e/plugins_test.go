@@ -243,6 +243,7 @@ func testLocalaws(
 		t.Fatalf("Up with localaws: %v", err)
 	}
 	defer func() { _ = env.Close() }() //nolint:errcheck // nothing to remove
+	gatewayLogOnFailure(ctx, t, cs)
 	st := env.Addons["localaws"]
 	wantEP := addon.Endpoint{Name: "gateway", Namespace: "localcloud-aws", Service: "gateway", Port: 4566}
 	if !slices.Equal(env.Installed, []string{"localaws"}) || st == nil || !st.Installed || !st.Ready ||
@@ -372,7 +373,7 @@ func testEnginePostgres(ctx context.Context, t *testing.T, c *rds.Client, cs kub
 		}
 		in := out.DBInstances[0]
 		if aws.ToString(in.DBInstanceStatus) != "available" || in.Endpoint == nil {
-			return false, fmt.Errorf("status %s", aws.ToString(in.DBInstanceStatus))
+			return false, gaveUp(aws.ToString(in.DBInstanceStatus))
 		}
 		endpoint = net.JoinHostPort(aws.ToString(in.Endpoint.Address), strconv.Itoa(int(aws.ToInt32(in.Endpoint.Port))))
 		return true, nil
@@ -470,7 +471,7 @@ func testEngineValkey(ctx context.Context, t *testing.T, c *elasticache.Client, 
 		}
 		g := out.ReplicationGroups[0]
 		if aws.ToString(g.Status) != "available" || len(g.NodeGroups) == 0 || g.NodeGroups[0].PrimaryEndpoint == nil {
-			return false, fmt.Errorf("status %s", aws.ToString(g.Status))
+			return false, gaveUp(aws.ToString(g.Status))
 		}
 		p := g.NodeGroups[0].PrimaryEndpoint
 		primary = net.JoinHostPort(aws.ToString(p.Address), strconv.Itoa(int(aws.ToInt32(p.Port))))
@@ -524,7 +525,7 @@ func testEngineKafka(ctx context.Context, t *testing.T, c *kafka.Client, cs kube
 		if derr != nil {
 			return false, derr
 		}
-		return out.ClusterInfo.State == kafkatypes.ClusterStateActive, fmt.Errorf("state %s", out.ClusterInfo.State)
+		return out.ClusterInfo.State == kafkatypes.ClusterStateActive, gaveUp(string(out.ClusterInfo.State))
 	})
 	b, err := c.GetBootstrapBrokers(ctx, &kafka.GetBootstrapBrokersInput{ClusterArn: arn})
 	if err != nil {
@@ -929,6 +930,63 @@ func allReady(ctx context.Context, cs kubernetes.Interface, ns string) (bool, er
 }
 
 // eventually polls f every two seconds until it is done or the time is up.
+// gatewayLogOnFailure logs the gateway's log and the engines' namespace
+// when t fails: the gateway is ready while an engine fails, so the general
+// dump, of pods that are not ready, leaves out why.
+func gatewayLogOnFailure(ctx context.Context, t *testing.T, cs kubernetes.Interface) {
+	t.Helper()
+	t.Cleanup(func() {
+		if !t.Failed() {
+			return
+		}
+		lctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+		defer cancel()
+		pods, err := cs.CoreV1().Pods("localcloud-aws").List(lctx, metav1.ListOptions{})
+		if err != nil {
+			t.Logf("the gateway's pods: %v", err)
+			return
+		}
+		tail := int64(200)
+		for i := range pods.Items {
+			b, lerr := cs.CoreV1().Pods("localcloud-aws").GetLogs(pods.Items[i].Name, &corev1.PodLogOptions{
+				TailLines: &tail,
+			}).DoRaw(lctx)
+			t.Logf("gateway pod %s's log (%v):\n%s", pods.Items[i].Name, lerr, b)
+		}
+		for _, ns := range []string{"localcloud-aws-engines", "cert-manager"} {
+			list, lerr := cs.CoreV1().Pods(ns).List(lctx, metav1.ListOptions{})
+			if lerr != nil {
+				t.Logf("pods in %s: %v", ns, lerr)
+				continue
+			}
+			for i := range list.Items {
+				p := &list.Items[i]
+				t.Logf("pod %s/%s: %s ready=%t", ns, p.Name, p.Status.Phase, podReady(p))
+			}
+			evs, eerr := cs.CoreV1().Events(ns).List(lctx, metav1.ListOptions{})
+			if eerr != nil {
+				continue
+			}
+			for _, ev := range evs.Items {
+				t.Logf("event %s %s/%s %s: %s", ns, ev.InvolvedObject.Kind, ev.InvolvedObject.Name, ev.Reason, ev.Message)
+			}
+		}
+	})
+}
+
+// errGaveUp is a state eventually stops waiting at: an engine whose status
+// says it failed will not become available.
+var errGaveUp = errors.New("gave up")
+
+// gaveUp is errGaveUp for a failed status, so the test stops at once.
+func gaveUp(status string) error {
+	switch strings.ToLower(status) {
+	case "failed", "create-failed", "incompatible-parameters", "incompatible-network":
+		return fmt.Errorf("%w: status %s", errGaveUp, status)
+	}
+	return fmt.Errorf("status %s", status)
+}
+
 func eventually(t *testing.T, within time.Duration, what string, f func() (bool, error)) {
 	t.Helper()
 	deadline := time.Now().Add(within)
@@ -937,6 +995,9 @@ func eventually(t *testing.T, within time.Duration, what string, f func() (bool,
 		done, err := f()
 		if done {
 			return
+		}
+		if errors.Is(err, errGaveUp) {
+			t.Fatalf("%s: %v", what, err)
 		}
 		last = err
 		time.Sleep(2 * time.Second)
