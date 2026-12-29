@@ -166,6 +166,11 @@ type spec struct {
 	// pools on Kubernetes (-engines-host-ports, -engines-node-ports):
 	// "first-last" or "none", empty for the gateway's defaults.
 	HostPorts, NodePorts string
+	// Storage is the size of the gateway's data volume as a
+	// PersistentVolumeClaim (the localaws add-on's storage option), so S3
+	// keeps its objects across a new pod; empty is an emptyDir, kept only
+	// while the pod lives.
+	Storage string
 }
 
 func backendFor(ctx context.Context, s cluster.Session) (backend, error) {

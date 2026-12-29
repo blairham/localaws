@@ -45,6 +45,7 @@ services selected at runtime, and with `engines` the gateway's ServiceAccount, n
 | `engines` | `false` | run RDS, ElastiCache and MSK engines in the cluster (the gateway's `-engines kube`) |
 | `enginesHostPorts` | `4510-4559` | the host ports the node maps to `enginesNodePorts`, one for one; `none` with `enginesNodePorts: none` for no host pool |
 | `enginesNodePorts` | `30510-30559` | the NodePorts the engines' endpoints get; the same size as `enginesHostPorts`, or `none` |
+| `storage` | none | the size (as `1Gi`) of a PersistentVolumeClaim `gateway-data` S3 keeps its buckets and objects on, so they outlive the pod; the Deployment then recreates its pod rather than rolling it. Without it they outlive a container restart but not the pod |
 
 - **Install** is idempotent and returns once the gateway answers its health check. It refuses, before any change, a
   session that is not a Kubernetes cluster (`*cluster.UnsupportedError`: on Docker the pack runs the gateway), bad
@@ -54,7 +55,9 @@ services selected at runtime, and with `engines` the gateway's ServiceAccount, n
   gateway, Port: 4566}`.
 - **Uninstall** removes only what Install made: the gateway's and the engines' namespaces and Roles, after the
   gateway has deleted its engines. cert-manager, which `engines` installs when the cluster has none, stays.
-- Storage is in memory: an uninstall or a restart loses the gateway's state.
+- S3 keeps its data in `/var/lib/localaws` (the claim with `storage`); the other services' state is in memory. The
+  claim keeps the size it was made with. An uninstall deletes the namespace, and with it the claim.
+- The namespace also holds the Secret `s3-auth`, the gateway's S3 auth config ([the pack's reference](pack.md#what-it-makes)).
 
 Its outputs follow from the options alone, prefix `localaws.`:
 

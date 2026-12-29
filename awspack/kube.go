@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -16,6 +17,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/kubernetes"
@@ -50,6 +52,7 @@ const (
 	s3AuthKey      = "localaws.json"
 	dataVolume     = "data"
 	dataDir        = "/var/lib/localaws"
+	dataClaim      = "gateway-data"
 	s3AuthIdentity = `{"identities":[{"name":"localaws","accessKeyId":"` + credential +
 		`","secretAccessKey":"` + credential + `","admin":true}]}`
 )
@@ -157,13 +160,16 @@ func (k *kube) objects(sp spec) (*corev1.Namespace, *appsv1.Deployment, *corev1.
 						{Name: s3AuthVolume, VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{
 							SecretName: s3AuthSecret, Optional: &yes,
 						}}},
-						{Name: dataVolume, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
+						{Name: dataVolume, VolumeSource: dataSource(sp)},
 					},
 					Containers: []corev1.Container{{
 						Name:            name,
 						Image:           sp.Image,
 						ImagePullPolicy: corev1.PullIfNotPresent,
-						Args:            []string{"-listen", ":" + strconv.Itoa(containerPort), "-log-format", "json"},
+						Args: []string{
+							"-listen", ":" + strconv.Itoa(containerPort), "-log-format", "json",
+							"-data-dir", dataDir,
+						},
 						// The services it first starts with. Install changes
 						// them at runtime and leaves this alone, so a pod
 						// that restarts runs these until the next Install.
@@ -187,6 +193,11 @@ func (k *kube) objects(sp spec) (*corev1.Namespace, *appsv1.Deployment, *corev1.
 				},
 			},
 		},
+	}
+	if sp.Storage != "" {
+		// A ReadWriteOnce claim is one pod's at a time: the old pod goes
+		// before the new one starts.
+		dep.Spec.Strategy = appsv1.DeploymentStrategy{Type: appsv1.RecreateDeploymentStrategyType}
 	}
 	if sp.Engines {
 		pod := &dep.Spec.Template.Spec
@@ -235,6 +246,11 @@ func (k *kube) ensure(ctx context.Context, sp spec) error {
 	if err := k.ensureS3Auth(ctx); err != nil {
 		return err
 	}
+	if sp.Storage != "" {
+		if err := k.ensureClaim(ctx, sp.Storage); err != nil {
+			return err
+		}
+	}
 	if err := k.ensureDeployment(ctx, dep, sp.Image); err != nil {
 		return fmt.Errorf("awspack: the gateway's Deployment: %w", err)
 	}
@@ -281,21 +297,70 @@ func (k *kube) ensureDeployment(ctx context.Context, dep *appsv1.Deployment, ima
 	enginesChanged := annotatedEngines(old) != annotatedEngines(dep)
 	old.Annotations = dep.Annotations
 	if cs := old.Spec.Template.Spec.Containers; len(cs) != 1 || cs[0].Image != image || enginesChanged ||
-		!hasVolumes(&old.Spec.Template.Spec) {
+		!hasVolumes(&old.Spec.Template.Spec) || !sameDataVolume(&old.Spec.Template.Spec, &dep.Spec.Template.Spec) {
 		old.Spec.Template.Spec.Containers = dep.Spec.Template.Spec.Containers
 		old.Spec.Template.Spec.ServiceAccountName = dep.Spec.Template.Spec.ServiceAccountName
 		old.Spec.Template.Spec.Volumes = dep.Spec.Template.Spec.Volumes
 		old.Spec.Template.Spec.SecurityContext = dep.Spec.Template.Spec.SecurityContext
 	}
+	// The strategy rolls no pod; a claim needs Recreate.
+	old.Spec.Strategy = dep.Spec.Strategy
+	if old.Spec.Strategy.Type == "" {
+		old.Spec.Strategy = appsv1.DeploymentStrategy{Type: appsv1.RollingUpdateDeploymentStrategyType}
+	}
 	_, err = deps.Update(ctx, old, metav1.UpdateOptions{})
 	return err
 }
 
+// dataSource is the data volume: sp's claim, or an emptyDir.
+func dataSource(sp spec) corev1.VolumeSource {
+	if sp.Storage != "" {
+		return corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: dataClaim}}
+	}
+	return corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}
+}
+
+// sameDataVolume is whether a and b's data volumes are both claims or both
+// emptyDirs.
+func sameDataVolume(a, b *corev1.PodSpec) bool {
+	claim := func(p *corev1.PodSpec) bool {
+		for _, v := range p.Volumes {
+			if v.Name == dataVolume {
+				return v.PersistentVolumeClaim != nil
+			}
+		}
+		return false
+	}
+	return claim(a) == claim(b)
+}
+
+// ensureClaim makes the data volume's claim of size if there is none. A
+// claim keeps the size it was made with: growing one is the storage
+// class's to allow, and shrinking one is never allowed.
+func (k *kube) ensureClaim(ctx context.Context, size string) error {
+	q, err := resource.ParseQuantity(size)
+	if err != nil {
+		return fmt.Errorf("awspack: storage %q: %w", size, err)
+	}
+	claims := k.c.CoreV1().PersistentVolumeClaims(k.gatewayNS())
+	_, err = claims.Create(ctx, &corev1.PersistentVolumeClaim{
+		ObjectMeta: metav1.ObjectMeta{Name: dataClaim, Namespace: k.gatewayNS(), Labels: k.labels()},
+		Spec: corev1.PersistentVolumeClaimSpec{
+			AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
+			Resources:   corev1.VolumeResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceStorage: q}},
+		},
+	}, metav1.CreateOptions{})
+	if err != nil && !apierrors.IsAlreadyExists(err) {
+		return fmt.Errorf("awspack: the claim %s: %w", dataClaim, err)
+	}
+	return nil
+}
+
 // hasVolumes is whether pod has the S3 auth config's directory and the data
-// volume mounted: a gateway installed by an older pack has neither, and gets
-// them in one roll.
+// volume mounted, and the gateway keeps its data there: a gateway installed
+// by an older pack has none of it, and gets it in one roll.
 func hasVolumes(pod *corev1.PodSpec) bool {
-	if len(pod.Containers) != 1 {
+	if len(pod.Containers) != 1 || !slices.Contains(pod.Containers[0].Args, "-data-dir") {
 		return false
 	}
 	mounted := map[string]string{}

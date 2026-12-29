@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"github.com/blairham/cluster-providers/addon"
 	"github.com/blairham/cluster-providers/cluster"
 	"github.com/blairham/stack-spec/engine"
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -69,11 +71,48 @@ func TestAddonDriverDefaultsAndRefusals(t *testing.T) {
 	}
 	_, err := d.Open(t.Context(), &AddonOptions{
 		Namespace: "Not_A_Label", Services: []string{"s3", "nope"}, NodePort: 70000,
-		EnginesHostPorts: "none",
+		EnginesHostPorts: "none", Storage: "lots",
 	}, cluster.Settings{Owner: testOwner})
 	var oe *cluster.OptionsError
-	if !errors.As(err, &oe) || len(oe.Problems) != 4 {
-		t.Errorf("bad options: %v, want an OptionsError with four problems", err)
+	if !errors.As(err, &oe) || len(oe.Problems) != 5 {
+		t.Errorf("bad options: %v, want an OptionsError with five problems", err)
+	}
+}
+
+// With storage, the data volume is a claim of that size, the Deployment
+// recreates its pod (a ReadWriteOnce claim is one pod's), and turning
+// storage on later rolls the pod onto the claim.
+func TestAddonStorage(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	a := openAddon(t, &AddonOptions{Namespace: "aws"})
+	f := onFake(t, a)
+	if _, err := a.Install(ctx, kubeSession); err != nil {
+		t.Fatal(err)
+	}
+	d, err := f.c.AppsV1().Deployments("aws").Get(ctx, name, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := d.Spec.Template.Spec.Volumes[1]; v.Name != dataVolume || v.EmptyDir == nil ||
+		!slices.Contains(d.Spec.Template.Spec.Containers[0].Args, dataDir) {
+		t.Fatalf("without storage: %+v, args %q", v, d.Spec.Template.Spec.Containers[0].Args)
+	}
+	a.opts.Storage = "2Gi"
+	if _, err = a.Install(ctx, kubeSession); err != nil {
+		t.Fatal(err)
+	}
+	c, err := f.c.CoreV1().PersistentVolumeClaims("aws").Get(ctx, dataClaim, metav1.GetOptions{})
+	if err != nil || c.Spec.Resources.Requests.Storage().String() != "2Gi" || c.Labels[cluster.OwnerLabel()] != testOwner {
+		t.Fatalf("claim: %v %+v", err, c)
+	}
+	if d, err = f.c.AppsV1().Deployments("aws").Get(ctx, name, metav1.GetOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if v := d.Spec.Template.Spec.Volumes[1]; v.PersistentVolumeClaim == nil ||
+		v.PersistentVolumeClaim.ClaimName != dataClaim ||
+		d.Spec.Strategy.Type != appsv1.RecreateDeploymentStrategyType {
+		t.Errorf("with storage: %+v, strategy %q", v, d.Spec.Strategy.Type)
 	}
 }
 

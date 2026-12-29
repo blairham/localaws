@@ -16,6 +16,7 @@ import (
 	"github.com/blairham/cluster-providers/cluster"
 	"github.com/blairham/stack-spec/engine"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/localcloud-io/localcloud-aws/internal/gateway"
@@ -46,6 +47,10 @@ type AddonOptions struct {
 	// gateway's 4510-4559 and 30510-30559.
 	EnginesHostPorts string `yaml:"enginesHostPorts" long:"engines-host-ports" value-name:"FIRST-LAST" description:"host ports the node maps to the engines' NodePorts, or none (default 4510-4559)"`
 	EnginesNodePorts string `yaml:"enginesNodePorts" long:"engines-node-ports" value-name:"FIRST-LAST" description:"NodePorts the engines' endpoints get, or none (default 30510-30559)"`
+	// Storage is the size of a PersistentVolumeClaim (as 1Gi) the gateway
+	// keeps S3's buckets and objects in, so they outlive its pod; empty
+	// keeps them only while the pod lives.
+	Storage string `yaml:"storage" long:"storage" value-name:"SIZE" description:"size of a volume S3 keeps its data on across pods, as 1Gi (default: none, kept while the pod lives)"`
 	// Services are the services the gateway runs; empty means every one.
 	Services []string `yaml:"services" long:"service" value-name:"NAME" description:"service to run (repeatable; default every one)"`
 	// NodePort is the gateway Service's node port, which a cluster
@@ -113,6 +118,11 @@ func (d addonDriver) Open(_ context.Context, options any, s cluster.Settings) (a
 	} else {
 		a.opts.EnginesHostPorts, a.opts.EnginesNodePorts = h, n
 	}
+	if a.opts.Storage != "" {
+		if q, qerr := resource.ParseQuantity(a.opts.Storage); qerr != nil || q.Sign() <= 0 {
+			problems = append(problems, fmt.Sprintf("storage %q is not a size, as 1Gi", a.opts.Storage))
+		}
+	}
 	if len(a.opts.Services) == 0 {
 		a.opts.Services = slices.Clone(gateway.Services)
 	}
@@ -151,7 +161,7 @@ func (a *localaws) spec() spec {
 	return spec{
 		Image: a.opts.Image, Endpoint: a.endpoint(), Services: a.opts.Services,
 		Port: containerPort, NodePort: a.opts.NodePort, Engines: a.opts.Engines,
-		HostPorts: a.opts.EnginesHostPorts, NodePorts: a.opts.EnginesNodePorts,
+		HostPorts: a.opts.EnginesHostPorts, NodePorts: a.opts.EnginesNodePorts, Storage: a.opts.Storage,
 	}
 }
 
