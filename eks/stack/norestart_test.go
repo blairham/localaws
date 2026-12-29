@@ -36,7 +36,7 @@ func equalJSON(t *testing.T, a, b any) bool {
 
 // associationObjects are every object applyAssociations applies for f, built
 // from the pod-identity Secret c holds: the RDS instances with their
-// localiam, SeaweedFS, the webhook and the agent, and the STS stand-in.
+// localiam, the S3 stand-in, the webhook and the agent, and the STS stand-in.
 func associationObjects(
 	t *testing.T, c *kube.Client, f *config.File, runtime []config.Association,
 ) (*podidentity.Config, []runtimeObject) {
@@ -89,7 +89,7 @@ func podTemplates(objs []runtimeObject) map[string]corev1.PodTemplateSpec {
 }
 
 // kind-aws#61: creating an association changes Secrets and nothing else. No
-// pod template that reads associations (the webhook, the agent, SeaweedFS,
+// pod template that reads associations (the webhook, the agent, the S3 stand-in,
 // the STS stand-in, an IAM RDS instance with its localiam) changes, so no pod
 // restarts; each takes the change up live.
 func TestAnAssociationChangeRestartsNothing(t *testing.T) {
@@ -155,7 +155,7 @@ func TestAnAssociationChangeRestartsNothing(t *testing.T) {
 		}
 	}
 	if changed[s3ConfigSecret] {
-		t.Error("SeaweedFS's config changed with an association")
+		t.Error("the S3 stand-in's auth config changed with an association")
 	}
 }
 

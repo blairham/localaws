@@ -18,8 +18,9 @@ import (
 	"github.com/localcloud-io/localcloud-aws/eks/podidentity"
 )
 
-// testSessionKey is base64 of 32 test bytes, not a real key.
-const testSessionKey = "a2luZC1hd3MtdGVzdC1zZXNzaW9uLWtleS0zMmJ5dGVz" // gitleaks:allow
+// testSessionKey is base64 of 32 'a' bytes, not a real key: low enough in
+// entropy that the golden auth configs holding it are no secret to gitleaks.
+const testSessionKey = "YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE="
 
 var sessionFlags = []string{
 	"-session-key-file=/etc/localiam/session.key", "-session-issuer=" + podidentity.SessionIssuer,
@@ -46,54 +47,45 @@ func TestSharedConfigKeepsTheSessionKey(t *testing.T) {
 	}
 }
 
-// SeaweedFS verifies the agent's sessions with the cluster's key and holds one
-// policy, the base every session names; the grants are each session's own
-// session policy. So its config names no association at all.
-func TestS3IAMConfigHoldsNoAssociation(t *testing.T) {
-	cfg := &podidentity.Config{SessionKey: testSessionKey, Associations: []podidentity.Association{
+// A kind-aws cluster's S3 verifies the agent's sessions with the cluster's
+// key and holds one policy, the base every session names; the grants are
+// each session's own session policy. So its auth config names no
+// association at all, and is pinned by a golden file.
+func TestS3AuthHoldsNoAssociation(t *testing.T) {
+	f := &config.File{S3: &config.S3{Buckets: []string{"logs"}, Port: 8333, Storage: "1Gi"}}
+	cfg := &podidentity.Config{SessionKey: testSessionKey, Admin: &testAdmin, Associations: []podidentity.Association{
 		{ID: "a-reader", Namespace: "app", ServiceAccount: "reader", S3: &config.S3Access{Read: []string{"logs"}}},
 	}}
-	b, err := s3IAMConfig(cfg)
-	if err != nil {
+	secret := func() []byte {
+		t.Helper()
+		objs, err := s3Objects(f, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, o := range objs {
+			if s, ok := o.(*corev1.Secret); ok {
+				return s.Data[s3AuthFile]
+			}
+		}
+		t.Fatal("no auth config")
+		return nil
+	}
+	b := secret()
+	goldenFile(t, "s3-auth-cluster.golden.json", append(slices.Clone(b), '\n'))
+	var got s3AuthConfig
+	if err := json.Unmarshal(b, &got); err != nil {
 		t.Fatal(err)
 	}
-	var got struct {
-		STS struct {
-			Issuer     string `json:"issuer"`
-			SigningKey string `json:"signingKey"`
-		} `json:"sts"`
-		Policy struct {
-			DefaultEffect string `json:"defaultEffect"`
-		} `json:"policy"`
-		Policies []struct {
-			Name string `json:"name"`
-		} `json:"policies"`
+	if got.Sessions == nil || got.Sessions.Issuer != podidentity.SessionIssuer || got.Sessions.Key != testSessionKey ||
+		len(got.Sessions.Policies) != 1 || got.Sessions.Policies[podidentity.BasePolicy] == nil {
+		t.Errorf("sessions %+v", got.Sessions)
 	}
-	if err = json.Unmarshal(b, &got); err != nil {
-		t.Fatal(err)
-	}
-	if got.STS.Issuer != podidentity.SessionIssuer || got.STS.SigningKey != testSessionKey ||
-		got.Policy.DefaultEffect != "Deny" {
-		t.Errorf("sts %+v policy %+v", got.STS, got.Policy)
-	}
-	if len(got.Policies) != 1 || got.Policies[0].Name != podidentity.BasePolicy {
-		t.Errorf("policies %+v, want only the base policy", got.Policies)
+	if len(got.Identities) != 1 || got.Identities[0].Name != s3AdminName || !got.Identities[0].Admin {
+		t.Errorf("identities %+v, want the admin alone", got.Identities)
 	}
 	cfg.Associations = nil
-	without, err := s3IAMConfig(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(without) != string(b) {
-		t.Error("the IAM config changes with the associations: SeaweedFS would roll")
-	}
-}
-
-// The S3 stand-in runs with the IAM config.
-func TestS3RunsWithTheIAMConfig(t *testing.T) {
-	d := s3Deployment(DefaultInstance(), map[string]string{}, map[string]string{}, "h", true)
-	if !slices.Contains(d.Spec.Template.Spec.Containers[0].Args, "-s3.iam.config=/etc/seaweedfs/iam.json") {
-		t.Errorf("args %v", d.Spec.Template.Spec.Containers[0].Args)
+	if string(secret()) != string(b) {
+		t.Error("the auth config changes with the associations")
 	}
 }
 

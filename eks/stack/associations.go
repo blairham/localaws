@@ -163,7 +163,7 @@ func changeAssociations(
 		return nil, err
 	}
 	// Nothing rolls for an association: the webhook and the agent read it per
-	// request from the Secret applyAssociations wrote, SeaweedFS holds none
+	// request from the Secret applyAssociations wrote, the S3 stand-in holds none
 	// (sessions carry their grants), and localiam reloads its files. What is
 	// left to wait for is localiam taking the change up.
 	if err := waitLocalIAM(ctx, w, c, merged, 3*time.Minute); err != nil {
@@ -178,7 +178,7 @@ func changeAssociations(
 func applyAssociations(
 	ctx context.Context, w io.Writer, c *kube.Client, f *config.File, runtime []config.Association, o Options,
 ) (*podidentity.Config, error) {
-	// Built once: SeaweedFS, the agent and every localiam must hold the same
+	// Built once: the S3 stand-in, the agent and every localiam must hold the same
 	// session key.
 	shared, err := sharedConfig(ctx, c, f, runtime)
 	if err != nil {

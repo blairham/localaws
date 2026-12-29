@@ -5,12 +5,11 @@ package stack
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
-	"slices"
+	"runtime/debug"
+	"strings"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -23,9 +22,80 @@ import (
 	"github.com/localcloud-io/localcloud-aws/eks/podidentity"
 )
 
-// SeaweedFSImage serves the S3 API (Apache-2.0). Pinned: its identity config
-// format is what s3Identities writes.
-const SeaweedFSImage = "chrislusf/seaweedfs:4.57"
+// The S3 stand-in is localcloud-aws's own gateway, serving S3 only, with
+// SigV4 verified and IAM policies evaluated by localiam (the gateway's
+// -auth). Its identities and session key are an auth config (s3AuthConfig)
+// in the s3-config Secret, which the gateway reads again when it changes: a
+// changed grant rolls nothing. On a cluster with the localaws add-on, that
+// add-on's gateway serves S3 instead (localaws.go), and the stand-in is a
+// forward to it.
+
+const (
+	// S3ReleaseImage is where localcloud-aws's releases publish the gateway
+	// image that serves S3, tagged with the release's version.
+	S3ReleaseImage = "ghcr.io/localcloud-io/localcloud-aws"
+	// S3DevImage is what `make image` builds and a development build uses.
+	S3DevImage = "localcloud-aws:dev"
+)
+
+// modulePath is this module, whose version picks the S3 image.
+const modulePath = "github.com/localcloud-io/localcloud-aws/eks"
+
+// DefaultS3Image is the gateway image of the eks module version this program
+// was built with, or S3DevImage for a development build.
+func DefaultS3Image() string {
+	bi, _ := debug.ReadBuildInfo()
+	return s3ImageFor(bi)
+}
+
+// s3ImageFor picks the S3 image from a program's build information: this
+// module, as the main module or a dependency (through any replace), at a
+// release version.
+func s3ImageFor(bi *debug.BuildInfo) string {
+	if bi == nil {
+		return S3DevImage
+	}
+	version := ""
+	if bi.Main.Path == modulePath {
+		version = bi.Main.Version
+	}
+	for _, d := range bi.Deps {
+		if d.Path == modulePath {
+			version = d.Version
+			if d.Replace != nil {
+				version = d.Replace.Version
+			}
+		}
+	}
+	v := strings.TrimPrefix(version, "v")
+	if !isRelease(v) {
+		return S3DevImage
+	}
+	return S3ReleaseImage + ":" + v
+}
+
+// isRelease reports whether v is X.Y.Z, with no prerelease or build part.
+func isRelease(v string) bool {
+	parts := strings.Split(v, ".")
+	if len(parts) != 3 {
+		return false
+	}
+	for _, p := range parts {
+		if p == "" || strings.Trim(p, "0123456789") != "" {
+			return false
+		}
+	}
+	return true
+}
+
+// s3Image is the S3 image an S3 section runs: its own, or the default. It is
+// never moved under an instance's ImageRegistry, which mirrors Docker Hub.
+func s3Image(s *config.S3) string {
+	if s != nil && s.Image != "" {
+		return s.Image
+	}
+	return DefaultS3Image()
+}
 
 const (
 	s3Name = "s3"
@@ -34,8 +104,17 @@ const (
 	PodIdentitySecret = "pod-identity"
 	s3ConfigSecret    = "s3-config"
 	s3InternalPort    = 8333
-	s3IdentitiesFile  = "s3.json"
-	s3IAMFile         = "iam.json"
+	// s3AuthFile is the gateway's auth config in s3ConfigSecret.
+	s3AuthFile = "auth.json"
+	// s3Container is the stand-in's container, the gateway or its forward.
+	s3Container = "s3"
+	// s3ConfigDir and s3DataDir are where the gateway reads its auth config
+	// and keeps its data: a directory of its own on the claim, beside
+	// whatever an earlier S3 stand-in left there.
+	s3ConfigDir = "/etc/localcloud-aws"
+	s3DataDir   = "/data/localcloud-aws"
+	// gatewayUID is the gateway image's user (distroless nonroot).
+	gatewayUID = int64(65532)
 )
 
 // S3Endpoint is the S3 stand-in's in-cluster URL.
@@ -126,120 +205,148 @@ func previousConfig(ctx context.Context, c *kube.Client) (*podidentity.Config, e
 	return prev, nil
 }
 
-// seaweedIdentity is one entry of SeaweedFS's S3 identity config.
-type seaweedIdentity struct {
-	Name        string              `json:"name"`
-	Credentials []map[string]string `json:"credentials"`
-	Actions     []string            `json:"actions"`
+// s3AuthConfig is the gateway's -auth-config document (localcloud-aws's
+// internal/s3 AuthConfig; docs/reference/gateway.md).
+//
+//nolint:govet // fieldalignment: the field order is the document's
+type s3AuthConfig struct {
+	Identities []s3AuthIdentity `json:"identities"`
+	Sessions   *s3AuthSessions  `json:"sessions,omitempty"`
 }
 
-// s3Identities is SeaweedFS's identity config: the admin only. Pods reach
-// S3 with their sessions (s3IAMConfig), so no association is an identity
-// here, and creating or deleting one leaves this config, and SeaweedFS,
-// untouched (kind-aws#61).
-func s3Identities(cfg *podidentity.Config) ([]byte, error) {
-	return json.MarshalIndent(seaweedIdentities{[]seaweedIdentity{adminIdentity(*cfg.Admin)}}, "", "  ")
+// s3AuthIdentity is one static key pair: an admin, or a policy document.
+//
+//nolint:govet // fieldalignment: the field order is the document's
+type s3AuthIdentity struct {
+	Name            string          `json:"name"`
+	AccessKeyID     string          `json:"accessKeyId"`
+	SecretAccessKey string          `json:"secretAccessKey"`
+	Admin           bool            `json:"admin,omitempty"`
+	Policy          json.RawMessage `json:"policy,omitempty"`
 }
 
-// seaweedIdentities is SeaweedFS's S3 identity config (-s3.config).
-type seaweedIdentities struct {
-	Identities []seaweedIdentity `json:"identities"`
+// s3AuthSessions verifies the Pod Identity agent's sessions.
+//
+//nolint:govet // fieldalignment: the field order is the document's
+type s3AuthSessions struct {
+	Issuer   string                     `json:"issuer"`
+	Key      string                     `json:"key"`
+	Policies map[string]json.RawMessage `json:"policies"`
 }
 
 // s3AdminName is the admin's identity, whose keys create the buckets and
 // serve s3 sync and s3 env.
 const s3AdminName = "kind-aws-admin"
 
-func adminIdentity(k podidentity.Keys) seaweedIdentity {
-	return newIdentity(s3AdminName, k, []string{"Admin", "Read", "Write", "List", "Tagging"})
+// basePolicy is podidentity.BasePolicy's document: every S3 action on every
+// bucket. Every session names it, and carries its association's grants as
+// its session policy, which must allow too; so the config names no
+// association and never changes with one. Default deny: a session naming
+// no policy reads nothing.
+const basePolicy = `{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["s3:*"],` +
+	`"Resource":["arn:aws:s3:::*","arn:aws:s3:::*/*"]}]}`
+
+func adminIdentity(k podidentity.Keys) s3AuthIdentity {
+	return s3AuthIdentity{Name: s3AdminName, AccessKeyID: k.AccessKeyID, SecretAccessKey: k.SecretAccessKey, Admin: true}
 }
 
-func newIdentity(name string, k podidentity.Keys, actions []string) seaweedIdentity {
-	return seaweedIdentity{
-		Name:        name,
-		Credentials: []map[string]string{{"accessKey": k.AccessKeyID, "secretKey": k.SecretAccessKey}},
-		Actions:     actions,
+// grantIdentity is a static key pair allowed an association's S3 grants:
+// the policy document a session of that association carries
+// (podidentity.SessionPolicy), so a key and a session are allowed the same.
+// No grants is an explicit deny: the key is known and refused.
+func grantIdentity(name string, k podidentity.Keys, grants *config.S3Access) (s3AuthIdentity, error) {
+	doc, err := podidentity.SessionPolicy(grants)
+	if err != nil {
+		return s3AuthIdentity{}, err
 	}
+	return s3AuthIdentity{
+		Name: name, AccessKeyID: k.AccessKeyID, SecretAccessKey: k.SecretAccessKey, Policy: json.RawMessage(doc),
+	}, nil
 }
 
-// seaweedStatement is one statement of an IAM policy document.
-type seaweedStatement struct {
-	Effect   string   `json:"Effect"`
-	Action   []string `json:"Action"`
-	Resource []string `json:"Resource"`
+// s3Auth is an auth config: the admin, then the static identities, and with
+// a session key the agent's sessions under podidentity.BasePolicy.
+func s3Auth(admin podidentity.Keys, statics []s3AuthIdentity, sessionKey string) ([]byte, error) {
+	c := s3AuthConfig{Identities: append([]s3AuthIdentity{adminIdentity(admin)}, statics...)}
+	if sessionKey != "" {
+		c.Sessions = &s3AuthSessions{
+			Issuer: podidentity.SessionIssuer, Key: sessionKey,
+			Policies: map[string]json.RawMessage{podidentity.BasePolicy: json.RawMessage(basePolicy)},
+		}
+	}
+	return json.MarshalIndent(c, "", "  ")
 }
 
-// seaweedPolicy is a named policy in SeaweedFS's IAM config.
-type seaweedPolicy struct {
-	Document map[string]any `json:"document"`
-	Name     string         `json:"name"`
-}
-
-// s3IAMConfig is SeaweedFS's advanced IAM config (-s3.iam.config): its STS
-// verifies the per-pod sessions the agent issues with the cluster's session
-// key. Every session names podidentity.BasePolicy, which allows every S3
-// action, and carries its association's grants as its session policy, which
-// SeaweedFS requires to allow too; so the config holds no association and
-// never changes with one. Default deny: a session naming no policy reads
-// nothing.
-func s3IAMConfig(cfg *podidentity.Config) ([]byte, error) {
-	return json.MarshalIndent(map[string]any{
-		"sts": map[string]any{
-			"issuer": podidentity.SessionIssuer, "signingKey": cfg.SessionKey,
-			"tokenDuration": "1h", "maxSessionLength": "12h",
-		},
-		"policy": map[string]any{"defaultEffect": "Deny"},
-		"policies": []seaweedPolicy{{
-			Name: podidentity.BasePolicy,
-			Document: map[string]any{"Version": "2012-10-17", "Statement": []seaweedStatement{{
-				Effect: "Allow", Action: []string{"s3:*"}, Resource: []string{"arn:aws:s3:::*", "arn:aws:s3:::*/*"},
-			}}},
-		}},
-		"roles": []any{},
-	}, "", "  ")
-}
-
-// s3 runs SeaweedFS's S3 API with the identities, published on this machine
-// through kind-aws's own load balancer class.
+// s3 runs a kind-aws cluster's S3 stand-in, published on this machine
+// through kind-aws's own load balancer class. Its auth config holds the
+// admin and the sessions, never an association (kind-aws#61).
 func s3(ctx context.Context, w io.Writer, c *kube.Client, f *config.File, cfg *podidentity.Config) error {
 	if f.S3 == nil {
 		return nil
 	}
-	objs, err := s3Objects(f, cfg)
+	auth, err := s3Auth(*cfg.Admin, nil, cfg.SessionKey)
 	if err != nil {
 		return err
 	}
-	return c.Apply(ctx, w, objs...)
+	return applyS3(ctx, w, c, DefaultInstance(), f.S3, auth)
 }
 
-// s3Objects are a kind-aws cluster's SeaweedFS objects.
+// s3Objects are a kind-aws cluster's S3 objects when it serves S3 itself.
 func s3Objects(f *config.File, cfg *podidentity.Config) ([]runtimeObject, error) {
-	ids, err := s3Identities(cfg)
+	auth, err := s3Auth(*cfg.Admin, nil, cfg.SessionKey)
 	if err != nil {
 		return nil, err
 	}
-	iam, err := s3IAMConfig(cfg)
-	if err != nil {
-		return nil, err
-	}
-	return seaweedObjects(DefaultInstance(), f.S3, ids, iam), nil
+	return gatewayObjects(DefaultInstance(), f.S3, auth), nil
 }
 
-// seaweedObjects are SeaweedFS's objects in an instance, with its identity
-// config and, when it verifies sessions, its IAM config. A kind-aws cluster's
-// is published on this machine; a services instance has no load balancer
-// controller, and is reached in the cluster or through a port forward.
-func seaweedObjects(in Instance, s *config.S3, ids, iam []byte) []runtimeObject {
-	sum := sha256.Sum256(slices.Concat(ids, iam))
-	lbl := labels(componentS3)
-	sel := map[string]string{appLabel: s3Name}
+// applyS3 applies an instance's S3 stand-in with its auth config: the
+// gateway, or, when the cluster has the localaws add-on, a forward to that
+// add-on's gateway, which is given the auth config to merge.
+func applyS3(ctx context.Context, w io.Writer, c *kube.Client, in Instance, s *config.S3, auth []byte) error {
+	la, found, err := findLocalAWS(ctx, c, s.LocalAWSNamespace)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return c.Apply(ctx, w, gatewayObjects(in, s, auth)...)
+	}
+	if err := c.Apply(ctx, w, forwardObjects(in, s, auth, la)...); err != nil {
+		return err
+	}
+	return la.attach(ctx, w, c, in.Namespace, auth)
+}
+
+// s3Labels are the stand-in's labels, and the selector among them.
+func s3Labels() (lbl, sel map[string]string) {
+	lbl = labels(componentS3)
+	sel = map[string]string{appLabel: s3Name}
 	for k, v := range sel {
 		lbl[k] = v
 	}
-	data := map[string][]byte{s3IdentitiesFile: ids}
-	if iam != nil {
-		data[s3IAMFile] = iam
+	return lbl, sel
+}
+
+// s3ConfigObject is the instance's auth config. With the localaws add-on it
+// is not mounted, but still where the admin's keys are kept, and it names
+// the add-on's namespace, for uninstall.
+func s3ConfigObject(in Instance, auth []byte, la *localAWS) *corev1.Secret {
+	lbl, _ := s3Labels()
+	s := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: s3ConfigSecret, Namespace: in.Namespace, Labels: lbl},
+		Data:       map[string][]byte{s3AuthFile: auth},
 	}
+	if la != nil {
+		s.Annotations = map[string]string{localawsAnnotation: la.Namespace}
+	}
+	return s
+}
+
+// s3Service is the stand-in's Service: a kind-aws cluster's is published on
+// this machine; a services instance has no load balancer controller, and is
+// reached in the cluster or through a port forward.
+func s3Service(in Instance, s *config.S3) *corev1.Service {
+	lbl, sel := s3Labels()
 	svc := corev1.ServiceSpec{
 		Selector: sel,
 		Ports:    []corev1.ServicePort{{Name: "s3", Port: s.Port, TargetPort: intstr.FromInt32(s3InternalPort)}},
@@ -248,11 +355,15 @@ func seaweedObjects(in Instance, s *config.S3, ids, iam []byte) []runtimeObject 
 		class := config.OwnClass
 		svc.Type, svc.LoadBalancerClass = corev1.ServiceTypeLoadBalancer, &class
 	}
+	return &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: s3Name, Namespace: in.Namespace, Labels: lbl}, Spec: svc}
+}
+
+// gatewayObjects are the S3 stand-in's objects when it serves S3 itself: its
+// auth config, its claim, its Service and the gateway.
+func gatewayObjects(in Instance, s *config.S3, auth []byte) []runtimeObject {
+	lbl, _ := s3Labels()
 	return []runtimeObject{
-		&corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{Name: s3ConfigSecret, Namespace: in.Namespace, Labels: lbl},
-			Data:       data,
-		},
+		s3ConfigObject(in, auth, nil),
 		&corev1.PersistentVolumeClaim{
 			ObjectMeta: metav1.ObjectMeta{Name: s3Name + "-data", Namespace: in.Namespace, Labels: lbl},
 			Spec: corev1.PersistentVolumeClaimSpec{
@@ -263,63 +374,100 @@ func seaweedObjects(in Instance, s *config.S3, ids, iam []byte) []runtimeObject 
 				}},
 			},
 		},
-		&corev1.Service{
-			ObjectMeta: metav1.ObjectMeta{Name: s3Name, Namespace: in.Namespace, Labels: lbl}, Spec: svc,
-		},
-		s3Deployment(in, lbl, sel, hex.EncodeToString(sum[:8]), iam != nil),
+		s3Service(in, s),
+		s3Deployment(in, s),
 	}
 }
 
-// s3Deployment runs SeaweedFS; identities (a hash of its identity config)
-// rolls it when that changes. On a kind-aws cluster an association change
-// never does, only a new admin key or session key; in a services instance a
-// changed grant is a changed identity. sessions adds the IAM config.
-func s3Deployment(in Instance, lbl, sel map[string]string, identities string, sessions bool) *appsv1.Deployment {
-	one := int32(1)
-	args := []string{"server", "-dir=/data", "-s3", "-s3.config=/etc/seaweedfs/" + s3IdentitiesFile}
-	if sessions {
-		args = append(args, "-s3.iam.config=/etc/seaweedfs/"+s3IAMFile)
+// forwardObjects are the S3 stand-in's objects when the localaws add-on's
+// gateway serves S3: its auth config, its Service, and a forward to that
+// gateway, so every name and port stays as it was. A claim an earlier
+// install made stays, unused, until uninstall.
+func forwardObjects(in Instance, s *config.S3, auth []byte, la *localAWS) []runtimeObject {
+	return []runtimeObject{s3ConfigObject(in, auth, la), s3Service(in, s), forwardDeployment(in, s, la)}
+}
+
+// s3Pod is the stand-in's pod: one container, as the gateway image's user.
+func s3Pod(in Instance, ct corev1.Container, volumes []corev1.Volume) corev1.PodSpec {
+	yes, no, uid := true, false, gatewayUID
+	ct.Name = s3Container
+	ct.Ports = []corev1.ContainerPort{{Name: "s3", ContainerPort: s3InternalPort}}
+	ct.SecurityContext = &corev1.SecurityContext{
+		AllowPrivilegeEscalation: &no, ReadOnlyRootFilesystem: &yes,
+		Capabilities: &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
 	}
-	d := &appsv1.Deployment{
+	p := corev1.PodSpec{
+		SecurityContext: &corev1.PodSecurityContext{
+			RunAsNonRoot: &yes, RunAsUser: &uid, FSGroup: &uid,
+			SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
+		},
+		Containers: []corev1.Container{ct},
+		Volumes:    volumes,
+	}
+	in.pods(&p)
+	return p
+}
+
+// s3Workload is the stand-in's Deployment around its pod.
+func s3Workload(in Instance, pod corev1.PodSpec) *appsv1.Deployment {
+	one := int32(1)
+	lbl, sel := s3Labels()
+	return &appsv1.Deployment{
 		ObjectMeta: metav1.ObjectMeta{Name: s3Name, Namespace: in.Namespace, Labels: lbl},
 		Spec: appsv1.DeploymentSpec{
 			Replicas: &one,
+			// One pod on the claim at a time.
 			Strategy: appsv1.DeploymentStrategy{Type: appsv1.RecreateDeploymentStrategyType},
 			Selector: &metav1.LabelSelector{MatchLabels: sel},
-			Template: corev1.PodTemplateSpec{
-				ObjectMeta: metav1.ObjectMeta{
-					Labels:      lbl,
-					Annotations: map[string]string{"kind-aws/identities": identities},
-				},
-				Spec: corev1.PodSpec{
-					Containers: []corev1.Container{{
-						Name:  seaweedContainer,
-						Image: in.image(SeaweedFSImage),
-						Args:  append(args, fmt.Sprintf("-s3.port=%d", s3InternalPort), "-volume.max=0"),
-						Ports: []corev1.ContainerPort{{Name: "s3", ContainerPort: s3InternalPort}},
-						ReadinessProbe: &corev1.Probe{
-							ProbeHandler: corev1.ProbeHandler{TCPSocket: &corev1.TCPSocketAction{
-								Port: intstr.FromInt32(s3InternalPort),
-							}},
-							PeriodSeconds: 3,
-						},
-						VolumeMounts: []corev1.VolumeMount{
-							{Name: volData, MountPath: "/data"},
-							{Name: volConfig, MountPath: "/etc/seaweedfs", ReadOnly: true},
-						},
-					}},
-					Volumes: []corev1.Volume{
-						{Name: volData, VolumeSource: corev1.VolumeSource{
-							PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: s3Name + "-data"},
-						}},
-						{Name: volConfig, VolumeSource: corev1.VolumeSource{
-							Secret: &corev1.SecretVolumeSource{SecretName: s3ConfigSecret},
-						}},
-					},
-				},
-			},
+			Template: corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: lbl}, Spec: pod},
 		},
 	}
-	in.pods(&d.Spec.Template.Spec)
-	return d
+}
+
+// s3Deployment runs the gateway, serving S3 only, its data on the claim. It
+// reads its auth config again when the Secret changes, so nothing here
+// changes with an identity or a grant, and nothing rolls for one.
+func s3Deployment(in Instance, s *config.S3) *appsv1.Deployment {
+	ct := corev1.Container{
+		Image: s3Image(s),
+		Args: []string{
+			"-listen", fmt.Sprintf(":%d", s3InternalPort), "-services", "s3", "-log-format", "json",
+			"-data-dir", s3DataDir, "-auth", "sigv4", "-auth-config", s3ConfigDir + "/" + s3AuthFile,
+		},
+		ReadinessProbe: &corev1.Probe{
+			ProbeHandler: corev1.ProbeHandler{HTTPGet: &corev1.HTTPGetAction{
+				Path: "/_localaws/health", Port: intstr.FromInt32(s3InternalPort),
+			}},
+			PeriodSeconds: 3,
+		},
+		VolumeMounts: []corev1.VolumeMount{
+			{Name: volData, MountPath: "/data"},
+			// The whole directory, never a subPath: the kubelet updates it.
+			{Name: volConfig, MountPath: s3ConfigDir, ReadOnly: true},
+		},
+	}
+	return s3Workload(in, s3Pod(in, ct, []corev1.Volume{
+		{Name: volData, VolumeSource: corev1.VolumeSource{
+			PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: s3Name + "-data"},
+		}},
+		{Name: volConfig, VolumeSource: corev1.VolumeSource{
+			Secret: &corev1.SecretVolumeSource{SecretName: s3ConfigSecret},
+		}},
+	}))
+}
+
+// forwardDeployment runs the gateway image's TCP forward to the localaws
+// add-on's gateway.
+func forwardDeployment(in Instance, s *config.S3, la *localAWS) *appsv1.Deployment {
+	ct := corev1.Container{
+		Image: s3Image(s),
+		Args:  []string{"forward", "-listen", fmt.Sprintf(":%d", s3InternalPort), "-to", la.target()},
+		ReadinessProbe: &corev1.Probe{
+			ProbeHandler: corev1.ProbeHandler{TCPSocket: &corev1.TCPSocketAction{
+				Port: intstr.FromInt32(s3InternalPort),
+			}},
+			PeriodSeconds: 3,
+		},
+	}
+	return s3Workload(in, s3Pod(in, ct, nil))
 }

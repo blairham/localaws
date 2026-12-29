@@ -84,6 +84,9 @@ msk:                                    # aws_msk_cluster's names and MSK's rule
         auto.create.topics.enable=true
 s3:
   buckets: [my-bucket]
+  # port: 8333                  # the s3 Service's port; storage: 50Gi, its claim
+  # image: localcloud-aws:dev   # the gateway image serving S3 (default: this release's)
+  # localawsNamespace: localcloud-aws  # where the localaws add-on's gateway is, when the cluster has one: it serves S3 then
 ecr:
   registries: [123456789012.dkr.ecr.us-east-1.amazonaws.com]  # the nodes pull these from the stand-in
   port: 5001                    # published on this machine: docker push 127.0.0.1:5001/<repo>:<tag> works too
