@@ -1,0 +1,282 @@
+// SPDX-FileCopyrightText: 2026 Blair Hamilton
+// SPDX-License-Identifier: Apache-2.0
+
+package awspack
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/blairham/cluster-providers/cluster"
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/intstr"
+	"k8s.io/client-go/kubernetes"
+)
+
+// On Kubernetes, everything the pack makes is in one namespace, named for
+// it, so Uninstall is that namespace's deletion.
+const (
+	namespace = "localcloud-aws"
+	name      = "gateway"
+	// managedBy marks what the pack made, on both backends.
+	managedBy = "localcloud"
+	labelName = "app.kubernetes.io/name"
+	portName  = "http"
+	// The annotations on the Deployment record what it was installed with.
+	annotationEndpoint = "localcloud.io/aws-endpoint"
+	annotationPort     = "localcloud.io/aws-port"
+	annotationServices = "localcloud.io/aws-services"
+)
+
+// kube runs the gateway as a Deployment and a NodePort Service.
+type kube struct {
+	c kubernetes.Interface
+	// proxy reaches the gateway through the API server's service proxy;
+	// tests replace it, since a fake clientset has no proxy.
+	proxy func(ctx context.Context, method, path string, body []byte) ([]byte, int, error)
+	poll  time.Duration
+}
+
+func newKube(ctx context.Context, s cluster.Session) (*kube, error) {
+	cfg, err := cluster.RESTConfig(ctx, s)
+	if err != nil {
+		return nil, fmt.Errorf("awspack: %w", err)
+	}
+	c, err := kubernetes.NewForConfig(cfg)
+	if err != nil {
+		return nil, fmt.Errorf("awspack: %w", err)
+	}
+	k := &kube{c: c, poll: time.Second}
+	k.proxy = k.serviceProxy
+	return k, nil
+}
+
+func labels() map[string]string {
+	return map[string]string{labelName: name, "app.kubernetes.io/managed-by": managedBy}
+}
+
+func (k *kube) objects(sp spec) (*corev1.Namespace, *appsv1.Deployment, *corev1.Service) {
+	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: namespace, Labels: labels()}}
+	one := int32(1)
+	no, yes := false, true
+	uid := int64(65532)
+	dep := &appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: name, Namespace: namespace, Labels: labels(),
+			Annotations: map[string]string{
+				annotationEndpoint: sp.Endpoint,
+				annotationPort:     strconv.Itoa(sp.Port),
+				annotationServices: strings.Join(sp.Services, ","),
+			},
+		},
+		Spec: appsv1.DeploymentSpec{
+			Replicas: &one,
+			Selector: &metav1.LabelSelector{MatchLabels: map[string]string{labelName: name}},
+			Template: corev1.PodTemplateSpec{
+				ObjectMeta: metav1.ObjectMeta{Labels: labels()},
+				Spec: corev1.PodSpec{
+					SecurityContext: &corev1.PodSecurityContext{
+						RunAsNonRoot: &yes, RunAsUser: &uid,
+						SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
+					},
+					Containers: []corev1.Container{{
+						Name:            name,
+						Image:           sp.Image,
+						ImagePullPolicy: corev1.PullIfNotPresent,
+						Args:            []string{"-listen", ":" + strconv.Itoa(containerPort), "-log-format", "json"},
+						// The services it starts with; Install changes them at
+						// runtime, and a restarted pod starts with what was
+						// asked for last.
+						Env:   []corev1.EnvVar{{Name: "LOCALAWS_SERVICES", Value: strings.Join(sp.Services, ",")}},
+						Ports: []corev1.ContainerPort{{Name: portName, ContainerPort: containerPort}},
+						ReadinessProbe: &corev1.Probe{
+							ProbeHandler: corev1.ProbeHandler{HTTPGet: &corev1.HTTPGetAction{
+								Path: "/_localaws/health", Port: intstr.FromString(portName),
+							}},
+							PeriodSeconds: 2,
+						},
+						SecurityContext: &corev1.SecurityContext{
+							AllowPrivilegeEscalation: &no, ReadOnlyRootFilesystem: &yes,
+							Capabilities: &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
+						},
+					}},
+				},
+			},
+		},
+	}
+	svc := &corev1.Service{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace, Labels: labels()},
+		Spec: corev1.ServiceSpec{
+			Type:     corev1.ServiceTypeNodePort,
+			Selector: map[string]string{labelName: name},
+			Ports: []corev1.ServicePort{{
+				Name: portName, Port: containerPort, TargetPort: intstr.FromString(portName),
+				NodePort: int32(sp.NodePort), //nolint:gosec // a port, checked to be 1 to 65535
+			}},
+		},
+	}
+	return ns, dep, svc
+}
+
+func (k *kube) ensure(ctx context.Context, sp spec) error {
+	ns, dep, svc := k.objects(sp)
+	if err := k.waitNamespaceGone(ctx); err != nil {
+		return err
+	}
+	if _, err := k.c.CoreV1().
+		Namespaces().
+		Create(ctx, ns, metav1.CreateOptions{}); err != nil &&
+		!apierrors.IsAlreadyExists(err) {
+		return fmt.Errorf("awspack: namespace %s: %w", namespace, err)
+	}
+	deps := k.c.AppsV1().Deployments(namespace)
+	if old, err := deps.Get(ctx, name, metav1.GetOptions{}); apierrors.IsNotFound(err) {
+		if _, err = deps.Create(ctx, dep, metav1.CreateOptions{}); err != nil {
+			return fmt.Errorf("awspack: the gateway's Deployment: %w", err)
+		}
+	} else if err != nil {
+		return fmt.Errorf("awspack: the gateway's Deployment: %w", err)
+	} else {
+		// The annotations and the starting services follow every Install;
+		// the image rolls the pod only when it changed.
+		old.Annotations = dep.Annotations
+		old.Spec.Template.Spec.Containers = dep.Spec.Template.Spec.Containers
+		if _, err := deps.Update(ctx, old, metav1.UpdateOptions{}); err != nil {
+			return fmt.Errorf("awspack: the gateway's Deployment: %w", err)
+		}
+	}
+	svcs := k.c.CoreV1().Services(namespace)
+	if old, err := svcs.Get(ctx, name, metav1.GetOptions{}); apierrors.IsNotFound(err) {
+		if _, err = svcs.Create(ctx, svc, metav1.CreateOptions{}); err != nil {
+			return fmt.Errorf("awspack: the gateway's Service: %w", err)
+		}
+	} else if err != nil {
+		return fmt.Errorf("awspack: the gateway's Service: %w", err)
+	} else if old.Spec.Ports[0].NodePort != svc.Spec.Ports[0].NodePort {
+		old.Spec.Ports = svc.Spec.Ports
+		if _, err := svcs.Update(ctx, old, metav1.UpdateOptions{}); err != nil {
+			return fmt.Errorf("awspack: the gateway's Service: %w", err)
+		}
+	}
+	return k.waitAvailable(ctx)
+}
+
+// waitAvailable returns once the Deployment's newest pod is ready.
+func (k *kube) waitAvailable(ctx context.Context) error {
+	for {
+		d, err := k.c.AppsV1().Deployments(namespace).Get(ctx, name, metav1.GetOptions{})
+		if err != nil {
+			return fmt.Errorf("awspack: the gateway's Deployment: %w", err)
+		}
+		st := d.Status
+		if st.ObservedGeneration >= d.Generation && st.UpdatedReplicas >= 1 && st.AvailableReplicas >= 1 &&
+			st.Replicas == st.UpdatedReplicas {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("awspack: the gateway's pod never became ready (kubectl -n %s describe deploy %s): %w",
+				namespace, name, ctx.Err())
+		case <-time.After(k.poll):
+		}
+	}
+}
+
+// waitNamespaceGone waits out a namespace still being deleted, which takes
+// no new objects.
+func (k *kube) waitNamespaceGone(ctx context.Context) error {
+	for {
+		ns, err := k.c.CoreV1().Namespaces().Get(ctx, namespace, metav1.GetOptions{})
+		if apierrors.IsNotFound(err) || (err == nil && ns.DeletionTimestamp == nil) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("awspack: namespace %s: %w", namespace, err)
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("awspack: namespace %s is still being deleted: %w", namespace, ctx.Err())
+		case <-time.After(k.poll):
+		}
+	}
+}
+
+func (k *kube) installed(ctx context.Context) (spec, bool, error) {
+	ns, err := k.c.CoreV1().Namespaces().Get(ctx, namespace, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) || (err == nil && ns.DeletionTimestamp != nil) {
+		return spec{}, false, nil
+	}
+	if err != nil {
+		return spec{}, false, fmt.Errorf("awspack: namespace %s: %w", namespace, err)
+	}
+	d, err := k.c.AppsV1().Deployments(namespace).Get(ctx, name, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) || (err == nil && d.DeletionTimestamp != nil) {
+		return spec{}, false, nil
+	}
+	if err != nil {
+		return spec{}, false, fmt.Errorf("awspack: the gateway's Deployment: %w", err)
+	}
+	port, _ := strconv.Atoi(d.Annotations[annotationPort]) //nolint:errcheck // zero for an annotation that is not a number
+	sp := spec{Endpoint: d.Annotations[annotationEndpoint], Port: port}
+	if s := d.Annotations[annotationServices]; s != "" {
+		sp.Services = strings.Split(s, ",")
+	}
+	if cs := d.Spec.Template.Spec.Containers; len(cs) > 0 {
+		sp.Image = cs[0].Image
+	}
+	return sp, true, nil
+}
+
+func (k *kube) control(ctx context.Context, method, path string, body []byte) ([]byte, int, error) {
+	return k.proxy(ctx, method, path, body)
+}
+
+// serviceProxy reaches the gateway's Service through the API server, so
+// control works whatever the host port mapping is.
+func (k *kube) serviceProxy(ctx context.Context, method, path string, body []byte) ([]byte, int, error) {
+	req := k.c.CoreV1().RESTClient().Verb(method).
+		AbsPath("/api/v1/namespaces", namespace, "services", name+":http", "proxy", path)
+	if body != nil {
+		req = req.Body(body).SetHeader("Content-Type", "application/json")
+	}
+	var code int
+	data, err := req.Do(ctx).StatusCode(&code).Raw()
+	if err != nil && code == 0 {
+		return nil, 0, err
+	}
+	// A refused call still carries the gateway's answer.
+	if code == 0 {
+		code = http.StatusOK
+	}
+	return data, code, nil
+}
+
+func (k *kube) remove(ctx context.Context) error {
+	fg := metav1.DeletePropagationForeground
+	err := k.c.CoreV1().Namespaces().Delete(ctx, namespace, metav1.DeleteOptions{PropagationPolicy: &fg})
+	if err != nil && !apierrors.IsNotFound(err) && !apierrors.IsConflict(err) {
+		return fmt.Errorf("awspack: deleting namespace %s: %w", namespace, err)
+	}
+	err = k.waitNamespaceGone(ctx)
+	if err != nil {
+		return err
+	}
+	// The fake clientset deletes at once; a real API server finishes when the
+	// namespace is gone, which waitNamespaceGone above waited for.
+	_, err = k.c.CoreV1().Namespaces().Get(ctx, namespace, metav1.GetOptions{})
+	if err == nil {
+		return errors.New("awspack: namespace " + namespace + " is still there")
+	}
+	if !apierrors.IsNotFound(err) {
+		return err
+	}
+	return nil
+}
