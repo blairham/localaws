@@ -238,7 +238,10 @@ func (d *Driver) start(ctx context.Context, e *engine, op func(ctx context.Conte
 		e.pending--
 		ref := e.spec.Ref
 		if err != nil {
-			d.log.Error("engine operation failed", "engine", ref.String(), "phase", string(e.phase), "err", err)
+			// What failed and why is the engine's Failed status, which the
+			// service reports; the log carries no request data (names,
+			// credentials) of its own.
+			d.log.Error("an engine operation failed; the resource's status says why", "phase", string(e.phase))
 			e.err = err
 			return
 		}
