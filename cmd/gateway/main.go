@@ -1,0 +1,169 @@
+// SPDX-FileCopyrightText: 2026 Blair Hamilton
+// SPDX-License-Identifier: Apache-2.0
+
+// Command gateway is the AWS gateway: every emulated AWS service on one
+// port, in memory. It is what the image runs and what the AWS pack installs;
+// people start it through localcloud (or its localaws alias), not by hand.
+//
+//	gateway [-listen :4566] [-services s3,sqs] [-log-format text|json] [-quiet]
+//	gateway version
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"slices"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/localcloud-io/localcloud-aws/internal/gateway"
+)
+
+// Version is set at build time.
+var Version = "dev"
+
+func main() {
+	if err := run(os.Args[1:], os.Stdout, os.Stderr); err != nil {
+		fmt.Fprintln(os.Stderr, "gateway:", err) //nolint:errcheck // nowhere else to report it
+		os.Exit(1)
+	}
+}
+
+// config is the gateway's flags.
+type config struct {
+	listen, services, logFormat string
+	quiet                       bool
+}
+
+func envOr(name, def string) string {
+	if v := os.Getenv(name); v != "" {
+		return v
+	}
+	return def
+}
+
+func parse(args []string, stderr io.Writer) (config, error) {
+	// "serve" was the subcommand when this was the localaws CLI; an image
+	// or a script that still says it means the same.
+	if len(args) > 0 && args[0] == "serve" {
+		args = args[1:]
+	}
+	fs := flag.NewFlagSet("gateway", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	var c config
+	fs.StringVar(&c.listen, "listen", envOr("LOCALAWS_LISTEN", ":4566"), "address to listen on")
+	fs.StringVar(&c.services, "services", envOr("LOCALAWS_SERVICES", ""), "comma-separated services to run (default: all)")
+	fs.StringVar(&c.logFormat, "log-format", "text", "request log format: text or json")
+	fs.BoolVar(&c.quiet, "quiet", false, "log only errors")
+	if err := fs.Parse(args); err != nil {
+		return c, err
+	}
+	if fs.NArg() > 0 {
+		return c, fmt.Errorf("unexpected arguments %q", fs.Args())
+	}
+	if c.logFormat != "text" && c.logFormat != "json" {
+		return c, fmt.Errorf("-log-format %q: text or json", c.logFormat)
+	}
+	_, err := c.enabled()
+	return c, err
+}
+
+// enabled is the services asked for, checked; empty means all.
+func (c config) enabled() ([]string, error) {
+	if c.services == "" {
+		return nil, nil
+	}
+	var enabled []string
+	for s := range strings.SplitSeq(c.services, ",") {
+		s = strings.TrimSpace(s)
+		if !slices.Contains(gateway.Services, s) {
+			return nil, fmt.Errorf("unknown service %q (one of %s)", s, strings.Join(gateway.Services, ", "))
+		}
+		enabled = append(enabled, s)
+	}
+	return enabled, nil
+}
+
+func run(args []string, stdout, stderr io.Writer) error {
+	if len(args) == 1 && (args[0] == "version" || args[0] == "-v" || args[0] == "--version") {
+		_, err := fmt.Fprintln(stdout, "gateway", Version)
+		return err
+	}
+	c, err := parse(args, stderr)
+	if errors.Is(err, flag.ErrHelp) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return serve(ctx, c, stderr)
+}
+
+// serve runs the gateway until ctx ends.
+func serve(ctx context.Context, c config, stderr io.Writer) error {
+	enabled, err := c.enabled()
+	if err != nil {
+		return err
+	}
+	level := slog.LevelInfo
+	if c.quiet {
+		level = slog.LevelError
+	}
+	var handler slog.Handler = slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: level})
+	if c.logFormat == "json" {
+		handler = slog.NewJSONHandler(stderr, &slog.HandlerOptions{Level: level})
+	}
+	log := slog.New(handler)
+
+	gw := gateway.New(enabled, Version, log)
+	// Stops what services started, such as Lambda's function runtimes.
+	defer func() { _ = gw.Close() }() //nolint:errcheck // shutting down regardless
+	var lc net.ListenConfig
+	ln, err := lc.Listen(ctx, "tcp", c.listen)
+	if err != nil {
+		return err
+	}
+	srv := newServer(gw)
+	log.Info(
+		"gateway ready",
+		"version",
+		Version,
+		"listen",
+		ln.Addr().String(),
+		"services",
+		strings.Join(gw.Enabled(), ","),
+	)
+
+	errc := make(chan error, 1)
+	go func() { errc <- srv.Serve(ln) }()
+	select {
+	case err := <-errc:
+		return err
+	case <-ctx.Done():
+	}
+	log.Info("shutting down")
+	// ctx is done; the shutdown gets its own five seconds.
+	shutdown, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	return srv.Shutdown(shutdown)
+}
+
+// newServer serves h over HTTP/1.1 and prior-knowledge HTTP/2 on plain TCP,
+// which the JavaScript SDK's Kinesis client in Node.js sends.
+func newServer(h http.Handler) *http.Server {
+	var p http.Protocols
+	p.SetHTTP1(true)
+	p.SetUnencryptedHTTP2(true)
+	return &http.Server{Handler: h, ReadHeaderTimeout: 30 * time.Second, Protocols: &p}
+}

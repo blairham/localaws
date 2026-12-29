@@ -23,7 +23,7 @@ export default defineConfig({
     screenshot: "only-on-failure",
   },
   webServer: {
-    command: `go run ../cmd/localaws serve -listen 127.0.0.1:${port}`,
+    command: `go run ../cmd/gateway -listen 127.0.0.1:${port}`,
     url: `http://127.0.0.1:${port}/_localaws/health`,
     timeout: 180_000,
     reuseExistingServer: false,

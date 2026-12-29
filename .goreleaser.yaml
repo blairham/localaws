@@ -1,12 +1,14 @@
 version: 2
 
-# GoReleaser configuration for localaws
+# GoReleaser configuration for localcloud-aws: the gateway's archives and
+# image. The pack itself is a registry plugin, published by
+# publish-plugin.yml from the same release.
 # See: https://goreleaser.com
-project_name: localaws
+project_name: localcloud-aws
 
 # The web console is embedded with go:embed, so it is built before any
-# binary: the archives, the image (which copies the archives' binary) and the
-# bottles all carry it. The runner's preinstalled Node builds it (Vite needs
+# binary: the archives and the image (which copies the archives' binary)
+# both carry it. The runner's preinstalled Node builds it (Vite needs
 # ^20.19 or >=22.12). The test fails the release rather than letting it ship
 # the "console not built" placeholder.
 before:
@@ -15,12 +17,12 @@ before:
     - test -f internal/console/dist/index.html
 
 builds:
-  - id: localaws
-    binary: localaws
-    main: ./cmd/localaws
+  - id: gateway
+    binary: gateway
+    main: ./cmd/gateway
     env:
       - CGO_ENABLED=0
-    # The image runs it in Linux containers; darwin is for the CLI on a laptop.
+    # The image runs it in Linux containers; darwin is for running it bare.
     goos:
       - linux
       - darwin
@@ -33,7 +35,7 @@ builds:
 archives:
   - id: default
     ids:
-      - localaws
+      - gateway
     formats:
       - tar.gz
     # this name template makes the OS and Arch compatible with the results of uname.
@@ -46,7 +48,7 @@ notarize:
   macos:
     - enabled: '{{ isEnvSet "MACOS_SIGN_P12" }}'
       ids:
-        - localaws
+        - gateway
       sign:
         certificate: "{{.Env.MACOS_SIGN_P12}}"
         password: "{{.Env.MACOS_SIGN_PASSWORD}}"
@@ -56,8 +58,8 @@ notarize:
         key: "{{.Env.MACOS_NOTARY_KEY}}"
         wait: true
 
-# The image `localaws start` pulls when this machine has none:
-# ghcr.io/localcloud-io/localcloud-aws:<version>, the same binary as the archives.
+# The image the AWS pack installs: ghcr.io/localcloud-io/localcloud-aws:<version>,
+# the same binary as the archives.
 #
 # dockers_v2 traps (measured on blairham/sh): --snapshot builds per-arch and
 # never the index, so verify against a real registry; the release workflow
@@ -66,7 +68,7 @@ notarize:
 dockers_v2:
   - id: image
     ids:
-      - localaws
+      - gateway
     images:
       - ghcr.io/localcloud-io/localcloud-aws
     dockerfile: Dockerfile
@@ -81,7 +83,7 @@ dockers_v2:
       - "{{ .Version }}"
       - "{{ if not .Prerelease }}latest{{ end }}"
     labels:
-      org.opencontainers.image.title: localaws
+      org.opencontainers.image.title: localcloud-aws
       org.opencontainers.image.description: AWS APIs on one port, in memory, for tests and local development
       org.opencontainers.image.url: https://github.com/localcloud-io/localcloud-aws
       org.opencontainers.image.source: https://github.com/localcloud-io/localcloud-aws
