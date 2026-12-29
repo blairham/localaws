@@ -14,6 +14,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/elasticache"
+	"github.com/aws/aws-sdk-go-v2/service/kafka"
 	"github.com/aws/aws-sdk-go-v2/service/rds"
 	"github.com/blairham/cluster-providers/cluster"
 	"github.com/localcloud-io/localcloud/pack"
@@ -26,6 +27,24 @@ import (
 // service running (no engine), so a service the image does not route, or
 // answers in the wrong shape, fails the run.
 var probes = map[string]func(ctx context.Context, cfg aws.Config) error{
+	"kafka": func(ctx context.Context, cfg aws.Config) error {
+		c := kafka.NewFromConfig(cfg)
+		v, err := c.ListKafkaVersions(ctx, &kafka.ListKafkaVersionsInput{})
+		if err != nil {
+			return err
+		}
+		if len(v.KafkaVersions) == 0 {
+			return errors.New("no Kafka versions")
+		}
+		l, err := c.ListClustersV2(ctx, &kafka.ListClustersV2Input{})
+		if err != nil {
+			return err
+		}
+		if len(l.ClusterInfoList) != 0 {
+			return fmt.Errorf("a fresh install has %d clusters", len(l.ClusterInfoList))
+		}
+		return nil
+	},
 	"elasticache": func(ctx context.Context, cfg aws.Config) error {
 		c := elasticache.NewFromConfig(cfg)
 		v, err := c.DescribeCacheEngineVersions(ctx, &elasticache.DescribeCacheEngineVersionsInput{

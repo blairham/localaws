@@ -102,9 +102,13 @@ func (f *Fake) endpoint(e *fakeEngine) Endpoint {
 	out := Endpoint{Addresses: make([]Address, n)}
 	for i := range out.Addresses {
 		if f.Host == "" {
-			out.Addresses[i] = Address{Port: e.spec.Port}
-		} else {
-			out.Addresses[i] = Address{Host: f.Host, Port: f.BasePort + int32(i)} //nolint:gosec // a handful of nodes
+			out.Addresses[i] = Address{Port: e.spec.Port, TLSPort: e.spec.TLSPort}
+			continue
+		}
+		port := f.BasePort + int32(i) //nolint:gosec // a handful of nodes
+		out.Addresses[i] = Address{Host: f.Host, Port: port}
+		if e.spec.TLSPort != 0 {
+			out.Addresses[i].TLSPort = port + 100
 		}
 	}
 	return out

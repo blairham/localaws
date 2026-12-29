@@ -12,6 +12,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/elasticache v1.68.4
 	github.com/aws/aws-sdk-go-v2/service/eventbridge v1.57.3
 	github.com/aws/aws-sdk-go-v2/service/iam v1.72.3
+	github.com/aws/aws-sdk-go-v2/service/kafka v1.68.4
 	github.com/aws/aws-sdk-go-v2/service/kinesis v1.60.3
 	github.com/aws/aws-sdk-go-v2/service/kms v1.66.0
 	github.com/aws/aws-sdk-go-v2/service/lambda v1.122.2

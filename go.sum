@@ -40,6 +40,8 @@ github.com/aws/aws-sdk-go-v2/service/internal/presigned-url v1.14.21 h1:JJeP2kce
 github.com/aws/aws-sdk-go-v2/service/internal/presigned-url v1.14.21/go.mod h1:I8cf1HPh/5YwP4ng0CXgRobUoHmOPCc3VqGyBZZJfps=
 github.com/aws/aws-sdk-go-v2/service/internal/s3shared v1.21.2 h1:Dj8IAXPET3/G5SSrXurjimllJX8DR4AeeJfkjydxnHs=
 github.com/aws/aws-sdk-go-v2/service/internal/s3shared v1.21.2/go.mod h1:fZZmE9FYwXPq/ov/+olCKdGQSq8NWgIGX54dO8zPedQ=
+github.com/aws/aws-sdk-go-v2/service/kafka v1.68.4 h1:B0j/xLkj3+Z38//MkRptvlKZlKlBzcCgBsOuq79rTCU=
+github.com/aws/aws-sdk-go-v2/service/kafka v1.68.4/go.mod h1:LLFKrZJeFIa3hveQ3oa9Be1rK1fZARUMMFh/Ohe8dUc=
 github.com/aws/aws-sdk-go-v2/service/kinesis v1.60.3 h1:lPAMfkJnY1KyPzJlB2NqoZfLgVdnP31EmvqhAujuYbM=
 github.com/aws/aws-sdk-go-v2/service/kinesis v1.60.3/go.mod h1:wPkrNoR3Jn85u+WX8BXvBCj17AibgUzKcQMaxIQRWi0=
 github.com/aws/aws-sdk-go-v2/service/kms v1.66.0 h1:ciVq6cM0DWtaQaSdtOEBrA+0EsAie8xMORJHyiHPAK8=

@@ -18,7 +18,7 @@ repository holds the gateway (the server, and the image `ghcr.io/localcloud-io/l
 
 > [!NOTE]
 > **Pre-release.** The first release, v0.0.0, is not out yet, so the Homebrew formula, the archives, the image and
-> the published pack below arrive with it; until then, build from source. Sixteen services answer today; see
+> the published pack below arrive with it; until then, build from source. Seventeen services answer today; see
 > [Known gaps](#known-gaps) for what does not.
 
 ## Why
@@ -139,10 +139,10 @@ The commands and their configuration are [localcloud](https://github.com/localcl
 - **Lambda:** functions run as child processes of the gateway only, not yet as their own pods; no versions,
   aliases, layers, function URLs, image packages or event source mappings
   ([#24](https://github.com/localcloud-io/localcloud-aws/issues/24)).
-- **Services not here yet** ([#5](https://github.com/localcloud-io/localcloud-aws/issues/5)): ECR next, then the rest of AWS;
-  the MSK control plane is to come from kind-aws
-  ([#6](https://github.com/localcloud-io/localcloud-aws/issues/6)). RDS's and ElastiCache's engines need a driver,
-  which is not wired in yet: today their creates say so.
+- **Services not here yet** ([#5](https://github.com/localcloud-io/localcloud-aws/issues/5)): ECR next, then the rest of AWS.
+- **RDS, ElastiCache and MSK engines** need a driver (Kubernetes or Docker), which is not wired in yet: today the
+  control planes answer and their creates say so
+  ([#6](https://github.com/localcloud-io/localcloud-aws/issues/6)).
 - **A restarted pod** runs the services it was first installed with until the next `localaws start`: changing
   services is a runtime change, which does not roll the pod.
 
