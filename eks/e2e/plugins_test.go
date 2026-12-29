@@ -387,6 +387,11 @@ func testEnginePostgres(ctx context.Context, t *testing.T, c *rds.Client, cs kub
 	if !strings.HasPrefix(addr, "127.0.0.1:") {
 		t.Fatalf("host address %s for %s", addr, endpoint)
 	}
+	// Available is the engine's readiness in the cluster; the node programs
+	// its NodePort a moment later, and until then the host's port resets.
+	eventually(t, 2*time.Minute, "postgres answering at "+addr, func() (bool, error) {
+		return sslRequestAnswered(ctx, addr)
+	})
 	auth := postgresStartup(ctx, t, addr)
 	t.Logf("postgres %s at %s asks for authentication %d", endpoint, addr, auth)
 
@@ -403,6 +408,28 @@ func testEnginePostgres(ctx context.Context, t *testing.T, c *rds.Client, cs kub
 
 // postgresStartup asks for TLS, takes it when offered, sends a startup
 // message for app/orders and returns the authentication request's code.
+// sslRequestAnswered is whether a server at addr answers Postgres's
+// SSLRequest.
+func sslRequestAnswered(ctx context.Context, addr string) (bool, error) {
+	var d net.Dialer
+	conn, err := d.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = conn.Close() }() //nolint:errcheck // only a probe
+	if err = conn.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		return false, err
+	}
+	if _, err = conn.Write(binary.BigEndian.AppendUint32(binary.BigEndian.AppendUint32(nil, 8), 80877103)); err != nil {
+		return false, err
+	}
+	var yes [1]byte
+	if _, err = io.ReadFull(conn, yes[:]); err != nil {
+		return false, err
+	}
+	return yes[0] == 'S' || yes[0] == 'N', fmt.Errorf("SSLRequest answered %q", yes)
+}
+
 func postgresStartup(ctx context.Context, t *testing.T, addr string) uint32 {
 	t.Helper()
 	conn := dial(ctx, t, addr)
