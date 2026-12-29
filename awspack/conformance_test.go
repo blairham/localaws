@@ -72,4 +72,5 @@ func TestConformance(t *testing.T) { //nolint:paralleltest // one container name
 			})
 		})
 	}
+	t.Run("probes", func(t *testing.T) { runProbes(t, s, opts) })
 }

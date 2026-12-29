@@ -63,6 +63,7 @@ var descriptions = map[string]string{
 	"kms":            "KMS keys with real cryptography",
 	"lambda":         "Lambda functions from zip packages",
 	"logs":           "CloudWatch Logs with filter patterns",
+	"rds":            "RDS PostgreSQL and MySQL instances (engines need a driver)",
 	"s3":             "S3 buckets and objects",
 	"secretsmanager": "Secrets Manager",
 	"sns":            "SNS topics, delivering to SQS and HTTP",
