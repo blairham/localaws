@@ -23,7 +23,7 @@ require (
 	github.com/aws/smithy-go v1.32.0
 	github.com/blairham/cluster-providers v0.11.0
 	github.com/blairham/stack-spec v0.4.0
-	github.com/localcloud-io/localcloud/pack v0.0.0-20261229034439-5ea2914ae8bd
+	github.com/localcloud-io/localcloud/pack v0.0.0
 	k8s.io/api v0.38.0
 	k8s.io/apimachinery v0.38.0
 	k8s.io/client-go v0.38.0
