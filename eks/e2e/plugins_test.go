@@ -664,9 +664,26 @@ func testEKS(ctx context.Context, t *testing.T, rt *runtime.Runtime, r *backends
 		t.Fatalf("Up with eks: %v", err)
 	}
 	defer func() { _ = env.Close() }() //nolint:errcheck // nothing to remove
-	if st := env.Addons["eks"]; !slices.Equal(env.Installed, []string{"eks"}) || st == nil || !st.Installed || !st.Ready {
-		t.Fatalf("installed %v, status %+v; want eks installed and ready", env.Installed, st)
+	if st := env.Addons["eks"]; !slices.Equal(env.Installed, []string{"eks"}) || st == nil || !st.Installed {
+		t.Fatalf("installed %v, status %+v; want eks installed", env.Installed, st)
 	}
+	// Install returns once the objects are applied; the data services'
+	// engines become ready after, and Status says when.
+	a, err := rt.Addon(ctx, "eks")
+	if err != nil {
+		t.Fatal(err)
+	}
+	opened, err := a.Open(ctx, choice(t, r, "eks").Value, rt.Settings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, 8*time.Minute, "the eks add-on ready", func() (bool, error) {
+		st, serr := opened.Status(ctx, env.Session)
+		if serr != nil {
+			return false, serr
+		}
+		return st.Ready, fmt.Errorf("status %+v", st)
+	})
 
 	t.Run("pod-identity-ready", func(t *testing.T) {
 		hooks, err := cs.AdmissionregistrationV1().MutatingWebhookConfigurations().List(ctx, metav1.ListOptions{
@@ -916,15 +933,26 @@ func testKindAWSProvider(ctx context.Context, t *testing.T, rt *runtime.Runtime,
 		t.Errorf("the cluster add-ons' record: %v", err)
 	}
 	// Ensure returns once the add-ons are applied; their pods start after.
+	// A default kind-aws.yml's add-ons (metrics-server among them) are in
+	// kube-system; kind-aws's namespace holds those a config turns on.
 	ready := false
 	for wait := time.Now().Add(5 * time.Minute); !ready && time.Now().Before(wait); time.Sleep(3 * time.Second) {
-		if ready, err = allReady(ctx, cs, "kind-aws"); err != nil {
-			t.Logf("kind-aws's workloads: %v", err)
+		if ready, err = allReady(ctx, cs, "kube-system"); err != nil {
+			t.Logf("kube-system's workloads: %v", err)
+		}
+		if ms, merr := cs.AppsV1().Deployments("kube-system").Get(ctx, "metrics-server", metav1.GetOptions{}); merr != nil {
+			ready = false
+		} else if ms.Status.ReadyReplicas == 0 {
+			ready = false
+		}
+		if ready {
+			ready, err = allReadyOrNone(ctx, cs, "kind-aws")
 		}
 	}
 	if !ready {
+		logNotReady(ctx, t, cs, "kube-system")
 		logNotReady(ctx, t, cs, "kind-aws")
-		t.Errorf("kind-aws's workloads are not ready within 5m")
+		t.Errorf("kind-aws's add-ons are not ready within 5m (%v)", err)
 	}
 
 	err = env.Down(ctx, runtime.Down{Delete: true})
@@ -967,6 +995,23 @@ func allReady(ctx context.Context, cs kubernetes.Interface, ns string) (bool, er
 		}
 	}
 	return len(deps.Items)+len(dss.Items) > 0, nil
+}
+
+// allReadyOrNone is allReady, true for a namespace with no workloads.
+func allReadyOrNone(ctx context.Context, cs kubernetes.Interface, ns string) (bool, error) {
+	ok, err := allReady(ctx, cs, ns)
+	if err != nil || ok {
+		return ok, err
+	}
+	deps, err := cs.AppsV1().Deployments(ns).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return false, err
+	}
+	dss, err := cs.AppsV1().DaemonSets(ns).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return false, err
+	}
+	return len(deps.Items)+len(dss.Items) == 0, nil
 }
 
 // logNotReady logs ns's pods that are not ready and its warnings, while the
