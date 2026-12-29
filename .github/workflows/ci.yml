@@ -28,20 +28,48 @@ jobs:
   # real AWS SDK for Go.
   ci:
     name: CI
-    uses: blairham/.github/.github/workflows/go-ci.yml@d066b603f0a37a4b7b1b44cf977a19dc04ba4a0f # v0.0.11
+    uses: blairham/.github/.github/workflows/go-ci.yml@5fc3beb38c4f5f30199f922741414a215a27fe8f # v0.0.12
 
   changes:
     name: Changes
-    uses: blairham/.github/.github/workflows/go-changes.yml@d066b603f0a37a4b7b1b44cf977a19dc04ba4a0f # v0.0.11
+    uses: blairham/.github/.github/workflows/go-changes.yml@5fc3beb38c4f5f30199f922741414a215a27fe8f # v0.0.12
 
   # localaws also ships as an image (docker run -p 4566:4566), so a Dockerfile
   # that stopped building is a broken release even with green tests.
   image:
     name: Image
     needs: changes
-    uses: blairham/.github/.github/workflows/go-image.yml@d066b603f0a37a4b7b1b44cf977a19dc04ba4a0f # v0.0.11
+    uses: blairham/.github/.github/workflows/go-image.yml@5fc3beb38c4f5f30199f922741414a215a27fe8f # v0.0.12
     with:
       run: ${{ needs.changes.outputs.code == 'true' }}
+
+  # The AWS pack against localcloud's pack conformance suite, in process and
+  # dialed as the plugin localcloud launches, on the runner's Docker daemon
+  # with the gateway image this tree builds. A run that skipped the suite
+  # (no image) must not read as a pass, so the step looks for both modes.
+  conformance:
+    name: Pack conformance
+    needs: changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.changes.outputs.code == 'true'
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: needs.changes.outputs.code == 'true'
+        with:
+          go-version-file: go.mod
+      - name: Conformance
+        if: needs.changes.outputs.code == 'true'
+        run: |
+          set -euo pipefail
+          make conformance GOTESTFLAGS=-v 2>&1 | tee "$RUNNER_TEMP/conformance.log"
+          for mode in in-process dialed; do
+            grep -q -- "--- PASS: TestConformance/$mode" "$RUNNER_TEMP/conformance.log" \
+              || { echo "::error::conformance did not run in mode $mode"; exit 1; }
+          done
 
   # The console's browser tests (web/e2e): a real localaws built from this
   # tree, driven through every service's main flow in Chromium. The steps,

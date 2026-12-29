@@ -64,10 +64,10 @@ github.com/aws/aws-sdk-go-v2/service/sts v1.57.3 h1:UdcVvkuymC9/dJ7SWjhrx6Ytv8AZ
 github.com/aws/aws-sdk-go-v2/service/sts v1.57.3/go.mod h1:/Fhg1Xp5vdlhhp52VrB2yiT1oUynp+srxMAw4KGl8G0=
 github.com/aws/smithy-go v1.32.0 h1:5NA31XJg0zfhyeKUWhP+oaLjXOI+B1VbDdej8dVGiFw=
 github.com/aws/smithy-go v1.32.0/go.mod h1:ETKfyR6YQKD5kMM7NCLBFaL1TuQ+X9hLTHdy8IM7JTg=
-github.com/blairham/cluster-providers v0.6.0 h1:e/wS212k3MpNyF3i+En9OEbLbUiGIOsD2aNtCay/39s=
-github.com/blairham/cluster-providers v0.6.0/go.mod h1:+rXwtNEY5xbCBuuvpkK8S7UNDIKy1IlQtYq4QDeuHuk=
-github.com/blairham/cluster-providers/plugin v0.2.1-0.20261229023815-50b66fedec35 h1:TohUy7DZ6sJIEQBkBzDIzE1ZonUvQB5hKHc48GNWSJc=
-github.com/blairham/cluster-providers/plugin v0.2.1-0.20261229023815-50b66fedec35/go.mod h1:G7nOJLTG8MBIz94Hw8iaPnC/pGF5kzy6ajcdXWDNQP0=
+github.com/blairham/cluster-providers v0.11.0 h1:rWwc5JmeK/g/7FLzlbVvvuI+c3So6UIH8ug/7JAFX2g=
+github.com/blairham/cluster-providers v0.11.0/go.mod h1:z/hVSFVrSHPgDnDkYuVm3/CEIntl23JoKq9v4OBAzK0=
+github.com/blairham/cluster-providers/plugin v0.3.0 h1:XrqAFwIvdsFAaSfFtiUFdsY+GFvUlohPSIdpigtgN88=
+github.com/blairham/cluster-providers/plugin v0.3.0/go.mod h1:G7nOJLTG8MBIz94Hw8iaPnC/pGF5kzy6ajcdXWDNQP0=
 github.com/blairham/plugin-registry v0.8.0 h1:1nz1AWiyrrBqeznRZhM3h2CS0TsyuMER1LIF82IbG0Q=
 github.com/blairham/plugin-registry v0.8.0/go.mod h1:xPUQWfMaa52oDuMQU3VxshkFVyhJHHGCbARS0V/wHRo=
 github.com/blairham/stack-spec v0.4.0 h1:Gk6jxGRwbykbnC8hVb30IyNaNWqXTP/VysFQTQsKAuk=
@@ -125,8 +125,8 @@ github.com/jessevdk/go-flags v1.6.1 h1:Cvu5U8UGrLay1rZfv/zP7iLpSHGUZ/Ou68T0iX1bB
 github.com/jessevdk/go-flags v1.6.1/go.mod h1:Mk8T1hIAWpOiJiHa9rJASDK2UGWji0EuPGBnNLMooyc=
 github.com/jhump/protoreflect v1.17.0 h1:qOEr613fac2lOuTgWN4tPAtLL7fUSbuJL5X5XumQh94=
 github.com/jhump/protoreflect v1.17.0/go.mod h1:h9+vUUL38jiBzck8ck+6G/aeMX8Z4QUY/NiJPwPNi+8=
-github.com/localcloud-io/localcloud/pack v0.0.0-20261229025802-5feb9e76c281 h1:mAq+lhI+hkJTnW2lqdS/u8P8h79okoJC64RmtB32eA0=
-github.com/localcloud-io/localcloud/pack v0.0.0-20261229025802-5feb9e76c281/go.mod h1:0qZ2TUgj/MpKW4EISWHhqSnPjRjfSketIbAO29dxBGY=
+github.com/localcloud-io/localcloud/pack v0.0.0-20261229034439-5ea2914ae8bd h1:W3+JIlu3ubzQvlMQayMK+2CQ9RtjQd3GxVsS6Z7807o=
+github.com/localcloud-io/localcloud/pack v0.0.0-20261229034439-5ea2914ae8bd/go.mod h1:wT9xE73GltGXaERKBaMfgqCKY67P88JeMzU552Si67w=
 github.com/mattn/go-colorable v0.1.9/go.mod h1:u6P/XSegPjTcexA+o6vUJrdnUu04hMope9wVRipJSqc=
 github.com/mattn/go-colorable v0.1.12/go.mod h1:u5H1YNBxpqRaxsYJYSkiCWKzEfiAb1Gb520KVy5xxl4=
 github.com/mattn/go-colorable v0.1.13 h1:fFA4WZxdEF4tXPZVKMLwD8oUnCTTo08duU7wxecdEvA=

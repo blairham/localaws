@@ -21,9 +21,9 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/ssm v1.86.3
 	github.com/aws/aws-sdk-go-v2/service/sts v1.57.3
 	github.com/aws/smithy-go v1.32.0
-	github.com/blairham/cluster-providers v0.6.0
+	github.com/blairham/cluster-providers v0.11.0
 	github.com/blairham/stack-spec v0.4.0
-	github.com/localcloud-io/localcloud/pack v0.0.0-20261229025802-5feb9e76c281
+	github.com/localcloud-io/localcloud/pack v0.0.0-20261229034439-5ea2914ae8bd
 	k8s.io/api v0.38.0
 	k8s.io/apimachinery v0.38.0
 	k8s.io/client-go v0.38.0
@@ -43,7 +43,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/signin v1.16.3 // indirect
 	github.com/aws/aws-sdk-go-v2/service/sso v1.41.3 // indirect
 	github.com/aws/aws-sdk-go-v2/service/ssooidc v1.46.3 // indirect
-	github.com/blairham/cluster-providers/plugin v0.2.1-0.20261229023815-50b66fedec35 // indirect
+	github.com/blairham/cluster-providers/plugin v0.3.0 // indirect
 	github.com/blairham/plugin-registry v0.8.0 // indirect
 	github.com/davecgh/go-spew v1.1.2-0.20180830191138-d8f796af33cc // indirect
 	github.com/fatih/color v1.16.0 // indirect

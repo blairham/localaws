@@ -1,35 +1,38 @@
-# AGENTS.md: localaws
+# AGENTS.md: localcloud-aws
 
 Guidance for AI coding agents working in this repository. `CLAUDE.md` imports this file.
 
 ## Project overview
 
-**localaws** runs AWS services on one port (4566), in memory, for tests and local development, as LocalStack does, but in a kind cluster rather than a bare container, for portability. Point any AWS SDK, the AWS CLI or Terraform at `http://localhost:4566`.
+**localcloud-aws** runs AWS services on one port (4566), in memory, for tests and local development, as LocalStack does. Point any AWS SDK, the AWS CLI or Terraform at `http://localhost:4566`. It is [localcloud](https://github.com/localcloud-io/localcloud)'s AWS pack: localcloud (and its `localaws` alias) is the CLI, and this repository holds the gateway (the server and its image) and the pack (the plugin that installs it on a Kubernetes or Docker session). There is no CLI here.
 
 - Module path: `github.com/localcloud-io/localcloud-aws`, Go 1.27 (pinned in `.tool-versions`; move it and `go.mod`'s `go` directive together).
-- The **server** (`internal/gateway` and the services under it) is **stdlib only**; `go list -deps ./internal/gateway` must show no k8s or kind package. Only the CLI's kind runtime (`internal/kindrt`) imports `sigs.k8s.io/kind`. The AWS SDK is a test dependency: the SDK tests are what prove the wire format.
+- The **server** (`internal/gateway` and the services under it) is **stdlib only**; `go list -deps ./internal/gateway` must show no k8s package. Only the pack (`awspack/`, `cmd/pack`) imports client-go. The AWS SDK is a test dependency: the SDK tests are what prove the wire format.
+- The pack implements `github.com/localcloud-io/localcloud/pack`'s contract and must pass its conformance suite. The contract is v0 until a second pack passes it: a change it needs is a localcloud change first.
 - Coverage grows by hand-writing services in priority order (decided 2026-12-25), not by generating them from the Smithy models. The kind-aws `addons/awsapi` gateway (RDS, ElastiCache, MSK control planes over real engines) is to be folded in here.
-- The kind runtime never writes `~/.kube/config`: its kubeconfig lives in localaws's state directory. Keep it that way: kind's default switches the user's current context.
+- Changing the services an installation runs is the gateway's runtime selection (`POST /_localaws/services`), never a pod roll or a new container: only a new image (or, on Docker, a new port or endpoint) replaces the gateway. `TestKubeDoesNotRollThePodForAChangeOfServices` and `TestDockerKeepsTheContainerForAChangeOfServices` hold it.
 - Account `000000000000`; the region is the one a request is signed for (default `us-east-1`); credentials are never checked.
 
 ## Quick reference
 
 ```sh
-make build        # -> dist/localaws
+make build        # -> dist/gateway and dist/pack
 make test         # go test -race ./...
-make run          # build, then localaws serve in the foreground (no kind)
-make image        # docker build -t localaws:dev .
+make run          # build, then the gateway in the foreground on :4566
+make image        # docker build, tagged localcloud-aws:dev
+make conformance  # make image, then the pack against localcloud's conformance suite on this machine's docker
 make ui           # build the web console (web/, needs Node) into internal/console/dist; then make build embeds it
-make ui-dev       # the console from Vite with hot reload, against a localaws on :4566
-make ui-test      # the console's browser tests (web/e2e, Playwright) against a real localaws on :4610; PLAYWRIGHT_CHANNEL=chrome uses your Chrome
+make ui-dev       # the console from Vite with hot reload, against a gateway on :4566
+make ui-test      # the console's browser tests (web/e2e, Playwright) against a real gateway on :4610; PLAYWRIGHT_CHANNEL=chrome uses your Chrome
 go test ./internal/gateway -run TestDynamoDB -v
 ```
 
 ## Layout
 
 ```
-cmd/localaws/         the CLI: start (-runtime kind|process), stop, status, logs, reset, env, services, enable, disable, serve, version
-internal/kindrt/      the kind runtime: cluster, image load, the gateway's Deployment and Service, logs
+cmd/gateway/          the server's main: -listen, -services, -log-format, -quiet; what the image runs
+cmd/pack/             the AWS pack's plugin main (ghcr.io/localcloud-io/cloud/aws/pack, family cloud-pack-aws)
+awspack/              the pack: Info/Install/Status/Access/Reset/Uninstall; kube.go (namespace localcloud-aws, Deployment and NodePort Service, the API server's service proxy), docker.go (the Docker Engine API, container localcloud-aws on 127.0.0.1)
 internal/gateway/     the edge router; sdk_test.go drives every service with the real AWS SDK for Go
 internal/console/     serves the embedded web console at / to browsers (IsPageLoad), assets under /_localaws/ui/; a placeholder when unbuilt
 web/                  the console: React + Cloudscape + AWS SDK v3, calling the real APIs on the same origin
@@ -55,7 +58,7 @@ internal/secretsmanager/, internal/ssm/, internal/sts/
 2. JSON services embed `awsproto.JSONService` and register `Ops`; query services embed `awsproto.QueryService`. Return `*awsproto.Error` with the code the SDK matches on (check the SDK's `types` package for the error shape).
 3. Add a case to `internal/gateway/sdk_test.go` using the real SDK client. The test logger fails on any SDK warning (unverifiable checksums, for one).
 
-Services run only when enabled (`-services`, `LOCALAWS_SERVICES`, a project's `.localaws.yaml`, or `localaws enable` at runtime), and `Gateway.build` is the only place a service is made. A service with heavy backing resources (function pods, a registry, a database engine) must start them in its constructor or on first use, never at gateway start, and release them when disabled, so a project that does not use it never pays for it.
+Services run only when enabled (the gateway's `-services` or `LOCALAWS_SERVICES`, the pack's Install request, or `localaws enable` at runtime), and `Gateway.build` is the only place a service is made. A service with heavy backing resources (function pods, a registry, a database engine) must start them in its constructor or on first use, never at gateway start, and release them when disabled, so a project that does not use it never pays for it.
 
 ## The console
 
@@ -80,13 +83,17 @@ Services run only when enabled (`-services`, `LOCALAWS_SERVICES`, a project's `.
 
 - `ci.yml` calls `blairham/.github`'s `go-ci.yml` (Pre-commit, Build and test, Fuzz) and `go-image.yml`
   (the Dockerfile's default, from-source stage); its checks report as `CI / <job>` and `Image / Build image`.
-  Its own `Console` job runs the console's Playwright tests (`make ui-test`).
+  Its own `Console` job runs the console's Playwright tests (`make ui-test`), and `Pack conformance` runs
+  `make conformance` on the runner's docker and fails unless both modes (in process and dialed) ran.
+- `publish-plugin.yml` publishes `cmd/pack` at each `vX.Y.Z` release as the registry plugin
+  `localcloud-io/cloud/aws/pack`, signed keylessly as that workflow at the tag, then asks
+  localcloud-io/localcloud to rebuild its plugin index (`plugin-released`).
 - `pr-title.yml` requires a Conventional Commit title: it is the changelog entry and the bump.
 - Releases are release-please's (`release-please.yml`): merging its `chore(main): release X.Y.Z` pull
   request tags and calls `release.yml`, which runs `go-release.yml` with GoReleaser (`.goreleaser.yaml`):
   linux and darwin archives, a signed `checksums.txt` and provenance, the image
-  `ghcr.io/localcloud-io/localcloud-aws:<version>` from the Dockerfile's `release` stage (the one `localaws start`
-  pulls when this machine has none). No Homebrew formula: `localaws` is localcloud's alias, in
+  `ghcr.io/localcloud-io/localcloud-aws:<version>` from the Dockerfile's `release` stage (the one the pack of
+  the same version installs by default). No Homebrew formula: `localaws` is localcloud's alias, in
   `localcloud-io/homebrew-tap`. The first release is `v0.0.0`.
 - The repository needs the same settings as the other release-please repos: the `RELEASE_APP_CLIENT_ID`
   variable and the `RELEASE_APP_PRIVATE_KEY` secret of the org's own `localcloud-release` App (never an App

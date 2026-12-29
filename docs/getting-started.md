@@ -1,19 +1,19 @@
 # Getting started
 
-This starts localaws in a kind cluster, points the AWS CLI at it, makes a bucket, a queue and a table, turns a
-service off and on, and stops it. Then it does the same without docker. It needs docker and the AWS CLI.
+This starts AWS on your machine with localcloud, points the AWS CLI at it, makes a bucket, a queue and a table,
+turns a service off and on, and stops it. Then it does the same with no docker, running the gateway binary on its
+own. It needs the AWS CLI, and docker for the first part.
 
 ## 1. Install
 
-No release is published yet, so build from a checkout of this repository:
-
 ```sh
-make build image      # dist/localaws, and the image localaws:<version> that start prefers
-export PATH="$PWD/dist:$PATH"
+brew install localcloud-io/tap/localcloud
 ```
 
-Once a release is out, `brew install localcloud-io/tap/localaws` installs it instead, and `start` pulls the image of its
-own version from `ghcr.io/localcloud-io/localcloud-aws` when this machine has none (see [Install](../README.md#install)).
+This installs [localcloud](https://github.com/localcloud-io/localcloud) with `localaws` as its alias. `localaws`
+is `localcloud` with the AWS pack chosen, so every command below works as `localcloud <command> aws` too. The
+first `start` fetches the AWS pack (this repository's `cmd/pack`, signed at its release) and the gateway image of
+the pack's version.
 
 ## 2. Start it
 
@@ -21,16 +21,9 @@ own version from `ghcr.io/localcloud-io/localcloud-aws` when this machine has no
 localaws start
 ```
 
-`start` creates a one-node kind cluster named `localaws`, loads the image into it, runs the gateway there and waits
-for it to answer, in well under a minute once the node image is pulled. It ends with:
-
-```text
-localaws is running at http://localhost:4566 in kind cluster "localaws" (image localaws:<version>)
-console: http://localhost:4566/
-```
-
-Your kubeconfig is not touched: the cluster's own is in `~/.local/state/localaws/`, and your current context stays
-where it was.
+`start` creates a one-node kind cluster, runs the gateway there through the [AWS pack](reference/pack.md), and
+waits for it to answer on <http://localhost:4566>. Your kubeconfig is not touched, and your current context stays
+where it was. `localaws start -runtime docker` runs the gateway as one container instead, with no cluster.
 
 ## 3. Point the AWS CLI at it
 
@@ -38,18 +31,8 @@ where it was.
 eval "$(localaws env)"
 ```
 
-`localaws env` prints the variables it sets:
-
-```text
-export AWS_ENDPOINT_URL=http://localhost:4566
-export AWS_ACCESS_KEY_ID=test
-export AWS_SECRET_ACCESS_KEY=test
-export AWS_DEFAULT_REGION=${AWS_DEFAULT_REGION:-us-east-1}
-export AWS_REGION=${AWS_REGION:-us-east-1}
-# eval "$(localaws env)" to apply
-```
-
-Credentials are never checked; every resource lands in account `000000000000`.
+This sets `AWS_ENDPOINT_URL=http://localhost:4566`, the test credentials and region `us-east-1`. Credentials are
+never checked, and every resource lands in account `000000000000`.
 
 ## 4. Use some services
 
@@ -82,49 +65,49 @@ arn:aws:iam::000000000000:root
 
 ## 5. See what runs
 
-```sh
-localaws status
-```
-
-lists every service and whether it runs. With no `.localaws.yaml` and no `-services`, every service does. Turn one
-off and on without a restart:
+`localaws status` lists every service and whether it is ready. Turn one off and on without a restart:
 
 ```sh
 localaws disable dynamodb
-aws dynamodb list-tables      # InternalFailure: localaws does not emulate the dynamodb service (or it is not enabled)
+aws dynamodb list-tables      # InternalFailure: the dynamodb service is not enabled
 localaws enable dynamodb
 aws dynamodb list-tables      # an empty list: disabling discarded the table
 ```
 
-To run only what a project needs every time, put `services: [s3, sqs]` in a `.localaws.yaml` at the project's root
-([Configuration](reference/configuration.md)).
+To run only what a project needs every time, list it in the project's localcloud configuration
+([localcloud's docs](https://github.com/localcloud-io/localcloud) have the file and its keys). A `.localaws.yaml`
+with `services: [s3, sqs]` still works.
 
 ## 6. Open the console
 
-Open <http://localhost:4566/> in a browser for the [console](reference/console.md): the bucket, the queue and the
+Open <http://localhost:4566/> in a browser for the [console](reference/console.md). The bucket, the queue and the
 service toggles are there.
 
 ## 7. Reset and stop
 
 ```sh
-localaws reset      # every resource was discarded
-localaws stop       # localaws stopped: deleted kind cluster "localaws"
+localaws reset      # every resource is discarded
+localaws stop       # the gateway, and the kind cluster localcloud made for it, are gone
 ```
 
 ## Without docker
 
-The process runtime runs the same server on this machine:
+The gateway is one binary, in every release archive (or `dist/gateway` after `make build`). Run it on this machine:
 
 ```sh
-localaws start -runtime process -d     # in the background; its pid file and log are in ~/.local/state/localaws/
-eval "$(localaws env)"
+gateway -listen 127.0.0.1:4566 &
+export AWS_ENDPOINT_URL=http://localhost:4566 AWS_REGION=us-east-1 AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test
 aws s3 mb s3://my-bucket
-localaws stop                          # localaws stopped
+curl -s http://localhost:4566/_localaws/health
+kill %1
 ```
 
-Every step above works the same way. Lambda functions differ between the two runtimes: see [Lambda](../README.md#lambda).
+Steps 4 and 6 work the same way. To turn services on and off or to reset, use the gateway's own
+[control API](reference/gateway.md#http-endpoints). Lambda functions differ between the two: see
+[Lambda](../README.md#lambda).
 
 ## Next
 
 - [Pointing tools at it](reference/tools.md): SDKs, path-style S3, and Terraform.
-- [Command line](reference/cli.md): every command, flag and variable.
+- [The AWS pack](reference/pack.md): its options, and what it makes.
+- [The gateway](reference/gateway.md): its flags and control API.

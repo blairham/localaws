@@ -45,7 +45,7 @@ test:
 # this machine's docker with the image `make image` built. CI's Pack
 # conformance job runs it.
 conformance: image
-	LOCALCLOUD_AWS_CONFORMANCE_IMAGE=localcloud-aws:dev go test -race -count=1 -run TestConformance ./awspack/
+	LOCALCLOUD_AWS_CONFORMANCE_IMAGE=localcloud-aws:dev go test -race -count=1 $(GOTESTFLAGS) -run 'TestConformance$$' ./awspack/
 
 fmt:
 	go tool gofumpt -w . 2>/dev/null || gofmt -w .

@@ -92,9 +92,9 @@ func (k *kube) objects(sp spec) (*corev1.Namespace, *appsv1.Deployment, *corev1.
 						Image:           sp.Image,
 						ImagePullPolicy: corev1.PullIfNotPresent,
 						Args:            []string{"-listen", ":" + strconv.Itoa(containerPort), "-log-format", "json"},
-						// The services it starts with; Install changes them at
-						// runtime, and a restarted pod starts with what was
-						// asked for last.
+						// The services it first starts with. Install changes
+						// them at runtime and leaves this alone, so a pod
+						// that restarts runs these until the next Install.
 						Env:   []corev1.EnvVar{{Name: "LOCALAWS_SERVICES", Value: strings.Join(sp.Services, ",")}},
 						Ports: []corev1.ContainerPort{{Name: portName, ContainerPort: containerPort}},
 						ReadinessProbe: &corev1.Probe{
@@ -145,10 +145,15 @@ func (k *kube) ensure(ctx context.Context, sp spec) error {
 	} else if err != nil {
 		return fmt.Errorf("awspack: the gateway's Deployment: %w", err)
 	} else {
-		// The annotations and the starting services follow every Install;
-		// the image rolls the pod only when it changed.
+		// The annotations follow every Install. The pod template changes,
+		// and so the pod rolls and its state is lost, only for a new image:
+		// a change of services is the gateway's runtime selection, which
+		// Install makes next, and rewriting the starting services here
+		// would roll the pod for it.
 		old.Annotations = dep.Annotations
-		old.Spec.Template.Spec.Containers = dep.Spec.Template.Spec.Containers
+		if cs := old.Spec.Template.Spec.Containers; len(cs) != 1 || cs[0].Image != sp.Image {
+			old.Spec.Template.Spec.Containers = dep.Spec.Template.Spec.Containers
+		}
 		if _, err := deps.Update(ctx, old, metav1.UpdateOptions{}); err != nil {
 			return fmt.Errorf("awspack: the gateway's Deployment: %w", err)
 		}

@@ -12,8 +12,8 @@ It is **not** a secure store or an access-control system:
 - **IAM policies are stored, never enforced.** An IAM resource in localaws decides no request.
 - **Everything is plain HTTP and in memory.** Secrets Manager secrets, SSM parameters and S3 objects are held
   unencrypted in the process and lost when it stops.
-- `localaws start` publishes the port on the host; in the kind runtime the gateway also runs in a cluster on
-  this machine.
+- `localaws start` publishes the port on the host (the AWS pack binds it to `127.0.0.1` on Docker); on
+  Kubernetes the gateway also runs in a cluster on this machine.
 
 Run it in local and CI environments only, on networks you control. Never expose it to the internet, and never
 put real credentials or real data in it.
@@ -54,10 +54,10 @@ sha256sum --check --ignore-missing checksums.txt
 
 **Build provenance.** Every archive carries SLSA build provenance: which workflow run, commit and tag
 produced it. It is in GitHub's attestation store and attached to the release as
-`localaws-$VERSION.intoto.jsonl`:
+`localcloud-aws-$VERSION.intoto.jsonl`:
 
 ```sh
-gh attestation verify localaws_Linux_x86_64.tar.gz --repo localcloud-io/localcloud-aws \
+gh attestation verify localcloud-aws_Linux_x86_64.tar.gz --repo localcloud-io/localcloud-aws \
   --signer-workflow blairham/.github/.github/workflows/go-release.yml
 ```
 
