@@ -412,6 +412,7 @@ func (tg *target) addressing(t *testing.T, virtualHost bool) {
 }
 
 func (tg *target) TestSSEHeader(t *testing.T) {
+	tg.oracleSkip(t, "an SSE PUT is 500 InternalError there: kind-aws configures it no encryption key")
 	c := tg.adminClient(t)
 	name := tg.newBucket(t, "sse")
 	b := aws.String(name)

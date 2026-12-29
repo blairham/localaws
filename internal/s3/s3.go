@@ -320,22 +320,9 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// payload reads a request's body, checking what readPayload checks and,
-// for a body signed chunk by chunk, the chunk signatures.
+// payload reads a request's body; see readPayload.
 func payload(r *http.Request) (*Payload, *awsproto.Error) {
-	p, aerr := readPayload(r)
-	if aerr != nil {
-		return nil, aerr
-	}
-	switch r.Header.Get("X-Amz-Content-Sha256") {
-	case streamingSigned, streamingSignedTrail:
-		if pr := principal(r); pr != nil {
-			if err := pr.VerifyChunks(r, p); err != nil {
-				return nil, authErr(err)
-			}
-		}
-	}
-	return p, nil
+	return readPayload(r)
 }
 
 func (s *Service) serveBucket(w http.ResponseWriter, r *http.Request, name string, q url.Values) *awsproto.Error {

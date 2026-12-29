@@ -169,16 +169,12 @@ func inProcessTarget() (*target, error) {
 	if err != nil {
 		return nil, err
 	}
-	opts := s3svc.Options{DataDir: dir}
-	switch auth, aerr := s3svc.NewAuthenticator(ac); {
-	case errors.Is(aerr, s3svc.ErrAuthUnavailable):
-		// Until SigV4 is wired to localiam the gateway runs open, and the
-		// cases about refusals skip.
-	case aerr != nil:
-		return nil, aerr
-	default:
-		opts.Auth, tg.auth = auth, true
+	auth, err := s3svc.NewAuthenticator(ac)
+	if err != nil {
+		return nil, err
 	}
+	opts := s3svc.Options{DataDir: dir, Auth: auth}
+	tg.auth = true
 	log := slog.New(slog.DiscardHandler)
 	gw, err := gateway.Open([]string{"s3"}, "parity", log, gateway.WithS3(opts))
 	if err != nil {
@@ -409,10 +405,31 @@ func (tg *target) waitReady(t *testing.T) {
 	}
 }
 
+// oracleQuirk reports whether the target is the oracle, logging reason: a
+// check SeaweedFS itself fails is skipped there alone, and the gateway must
+// still pass it.
+func (tg *target) oracleQuirk(t *testing.T, reason string) bool {
+	t.Helper()
+	if tg.name != "seaweedfs" {
+		return false
+	}
+	t.Logf("skipped on SeaweedFS (oracle): %s", reason)
+	return true
+}
+
+// oracleSkip skips a whole case on the oracle alone, with the reason
+// SeaweedFS fails it; the gateway must still pass it.
+func (tg *target) oracleSkip(t *testing.T, reason string) {
+	t.Helper()
+	if tg.name == "seaweedfs" {
+		t.Skip("SeaweedFS (oracle): " + reason)
+	}
+}
+
 // needAuth skips a case about refusals on a target that refuses nothing.
 func (tg *target) needAuth(t *testing.T) {
 	t.Helper()
 	if !tg.auth {
-		t.Skip("the target checks no signatures (the gateway's -auth sigv4 is not wired to localiam yet)")
+		t.Skip("the target checks no signatures (S3_PARITY_AUTH=0)")
 	}
 }

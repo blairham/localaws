@@ -96,17 +96,8 @@ EOF
 	start_gateway "$work"
 	sleep 1
 	if ! kill -0 "$(cat "$work/gateway.pid")" 2>/dev/null; then
-		if grep -q "not available in this build yet" "$work/gateway.log"; then
-			# Until -auth sigv4 is wired to localiam, the gateway runs open
-			# and the suite skips the cases about refusals.
-			echo "::warning::-auth sigv4 is not available in this build; the gateway runs without auth"
-			: >"$work/authflags"
-			auth=0
-			start_gateway "$work"
-		else
-			cat "$work/gateway.log"
-			exit 1
-		fi
+		cat "$work/gateway.log"
+		exit 1
 	fi
 	;;
 seaweedfs)

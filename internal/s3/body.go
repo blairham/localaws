@@ -24,30 +24,13 @@ import (
 	"github.com/localcloud-io/localcloud-aws/internal/awsproto"
 )
 
-// The x-amz-content-sha256 values that are not a hash of the body.
-const (
-	unsignedPayload       = "UNSIGNED-PAYLOAD"
-	streamingSigned       = "STREAMING-AWS4-HMAC-SHA256-PAYLOAD"
-	streamingSignedTrail  = "STREAMING-AWS4-HMAC-SHA256-PAYLOAD-TRAILER"
-	streamingUnsignedTail = "STREAMING-UNSIGNED-PAYLOAD-TRAILER"
-)
-
-// Chunk is one chunk of an aws-chunked body, with the signature its header
-// carried (empty for unsigned streaming).
-type Chunk struct {
-	Signature string
-	Data      []byte
-}
-
 // Payload is a request body as S3 received it: the bytes, undone from
 // aws-chunked if it came that way, and its declared checksums.
 type Payload struct {
 	Trailers          http.Header
-	TrailerSignature  string
 	ChecksumAlgorithm string
 	Checksum          string
 	Data              []byte
-	Chunks            []Chunk
 }
 
 // checksumAlgorithms are S3's, by the x-amz-checksum-<name> header suffix.
@@ -91,18 +74,22 @@ func crc32Of(data []byte) string {
 
 // readPayload reads and checks a request body: the aws-chunked framing, the
 // hash x-amz-content-sha256 declares, Content-MD5, and any x-amz-checksum-*
-// header or trailer. Chunk and trailer signatures are the authenticator's
-// to check (see Authenticator); this checks what needs no key.
+// header or trailer. A body an Authenticator verifies (a VerifiedBody) comes
+// already undone from its framing and checked, chunk signatures included;
+// any other body is checked here for what needs no key.
 func readPayload(r *http.Request) (*Payload, *awsproto.Error) {
 	p := &Payload{}
-	if r.Body != nil {
-		raw, err := io.ReadAll(r.Body)
-		if err != nil {
-			return nil, s3err(http.StatusBadRequest, "IncompleteBody", err.Error())
-		}
-		p.Data = raw
+	if r.Body == nil {
+		return p, nil
 	}
-	if aerr := p.unframe(r); aerr != nil {
+	raw, err := io.ReadAll(r.Body)
+	if err != nil {
+		return nil, bodyErr(err)
+	}
+	p.Data = raw
+	if vb, ok := r.Body.(VerifiedBody); ok {
+		p.Trailers = vb.Trailer()
+	} else if aerr := p.unframe(r); aerr != nil {
 		return nil, aerr
 	}
 	if want := r.Header.Get("Content-Md5"); want != "" {
@@ -146,11 +133,20 @@ func (p *Payload) unframe(r *http.Request) *awsproto.Error {
 }
 
 // checkChecksums checks every x-amz-checksum-* header or trailer against
-// the body, and records the first as the object's checksum.
+// the body, and records the first as the object's checksum. A header is the
+// body's checksum on every request with a body (as localiam checks it),
+// except on CompleteMultipartUpload, where it is the whole object's, and a
+// copy, which has no body.
 func (p *Payload) checkChecksums(r *http.Request) *awsproto.Error {
+	complete := r.Method == http.MethodPost && r.URL.Query().Has("uploadId")
+	headers := r.Method != http.MethodGet && r.Method != http.MethodHead && !complete &&
+		r.Header.Get("X-Amz-Copy-Source") == ""
 	for _, alg := range checksumAlgorithms {
 		name := "x-amz-checksum-" + alg
-		v := r.Header.Get(name)
+		var v string
+		if headers {
+			v = r.Header.Get(name)
+		}
 		if v == "" && p.Trailers != nil {
 			v = p.Trailers.Get(name)
 		}
@@ -174,10 +170,12 @@ func badChunked(format string, args ...any) *awsproto.Error {
 }
 
 // decodeChunked undoes aws-chunked framing: "<hex size>[;chunk-signature=<sig>]\r\n<data>\r\n"
-// chunks, a zero-size one, then trailing headers and a blank line.
+// chunks, a zero-size one, then trailing headers and a blank line. With
+// auth off nothing checks the signatures; with it, the Authenticator's
+// VerifiedBody has done this already.
 func (p *Payload) decodeChunked() *awsproto.Error {
 	br := bufio.NewReader(bytes.NewReader(p.Data))
-	data, aerr := p.readChunks(br)
+	data, aerr := readChunks(br)
 	if aerr != nil {
 		return aerr
 	}
@@ -190,7 +188,7 @@ func (p *Payload) decodeChunked() *awsproto.Error {
 
 // readChunks reads the chunks up to and including the zero-size one, and
 // returns the data they carry.
-func (p *Payload) readChunks(br *bufio.Reader) ([]byte, *awsproto.Error) {
+func readChunks(br *bufio.Reader) ([]byte, *awsproto.Error) {
 	bad := badChunked
 	var out bytes.Buffer
 	for {
@@ -199,17 +197,15 @@ func (p *Payload) readChunks(br *bufio.Reader) ([]byte, *awsproto.Error) {
 			return nil, bad("reading a chunk header: %v", err)
 		}
 		line = strings.TrimRight(line, "\r\n")
-		sizeText, ext, _ := strings.Cut(line, ";")
+		sizeText, _, _ := strings.Cut(line, ";")
 		size, err := strconv.ParseInt(strings.TrimSpace(sizeText), 16, 64)
 		if err != nil || size < 0 {
 			return nil, bad("bad chunk size %q", sizeText)
 		}
-		sig, _ := strings.CutPrefix(strings.TrimSpace(ext), "chunk-signature=")
 		data := make([]byte, size)
 		if _, err := io.ReadFull(br, data); err != nil {
 			return nil, bad("short chunk: %v", err)
 		}
-		p.Chunks = append(p.Chunks, Chunk{Data: data, Signature: sig})
 		out.Write(data)
 		if size == 0 {
 			return out.Bytes(), nil
@@ -237,8 +233,7 @@ func (p *Payload) readTrailers(br *bufio.Reader) *awsproto.Error {
 		}
 		name = strings.ToLower(strings.TrimSpace(name))
 		if name == "x-amz-trailer-signature" {
-			p.TrailerSignature = strings.TrimSpace(value)
-			continue
+			continue // no key to check it with; see decodeChunked
 		}
 		if p.Trailers == nil {
 			p.Trailers = http.Header{}

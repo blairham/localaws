@@ -21,12 +21,16 @@ var syncCases = []namedCase{
 	{name: "AWSCLISync", run: (*target).TestAWSCLISync},
 }
 
-// writeTree writes a directory of files of many sizes, one large enough
-// for a multipart upload, and returns their relative paths and contents.
-func writeTree(t *testing.T, dir string) map[string][]byte {
+// writeTree writes a directory of files of many sizes, an empty one among
+// them (unless empty is false) and one large enough for a multipart upload,
+// and returns their relative paths and contents.
+func writeTree(t *testing.T, dir string, empty bool) map[string][]byte {
 	t.Helper()
 	files := map[string][]byte{}
 	for i := range 40 {
+		if i == 0 && !empty {
+			continue
+		}
 		rel := filepath.Join(fmt.Sprintf("d%d", i%4), fmt.Sprintf("sub%d", i%3), fmt.Sprintf("f%02d.bin", i))
 		files[rel] = randomBytes(i * 997)
 	}
@@ -81,7 +85,10 @@ func sameTree(t *testing.T, got, want map[string][]byte) {
 func (tg *target) TestTransferManager(t *testing.T) {
 	name := tg.newBucket(t, "tm")
 	src, dst := t.TempDir(), t.TempDir()
-	files := writeTree(t, src)
+	// The transfer manager downloads by part (GET ?partNumber=1), which
+	// SeaweedFS refuses for an empty object (416 InvalidPartNumber).
+	empty := !tg.oracleQuirk(t, "GET ?partNumber=1 of an empty object is 416 InvalidPartNumber there; no empty file")
+	files := writeTree(t, src, empty)
 	tm := transfermanager.New(tg.adminClient(t), func(o *transfermanager.Options) {
 		o.PartSizeBytes = 5 << 20
 		o.Concurrency = 8
@@ -125,7 +132,7 @@ func (tg *target) TestAWSCLISync(t *testing.T) {
 	}
 	name := tg.newBucket(t, "cli")
 	src, dst, home := t.TempDir(), t.TempDir(), t.TempDir()
-	files := writeTree(t, src)
+	files := writeTree(t, src, true)
 	run := func(args ...string) {
 		t.Helper()
 		cmd := exec.CommandContext(ctx, cli, append(args, "--endpoint-url", tg.endpoint, "--no-progress")...)

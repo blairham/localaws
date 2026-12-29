@@ -299,12 +299,15 @@ func (tg *target) TestStreamingSigned(t *testing.T) {
 	if !tg.auth {
 		return
 	}
-	if code, body := tg.streamingPut(t, tg.admin, name, "tampered.bin", data, 64<<10, true); code != http.StatusForbidden {
-		t.Fatalf("a PUT with a forged chunk signature = %d %s, want 403", code, body)
+	if !tg.oracleQuirk(t, "a forged chunk signature is 500 InternalError there, not 403") {
+		code, body := tg.streamingPut(t, tg.admin, name, "tampered.bin", data, 64<<10, true)
+		if code != http.StatusForbidden {
+			t.Fatalf("a PUT with a forged chunk signature = %d %s, want 403", code, body)
+		}
+		_, err := tg.adminClient(t).
+			HeadObject(ctx, &s3.HeadObjectInput{Bucket: aws.String(name), Key: aws.String("tampered.bin")})
+		wantStatus(t, err, http.StatusNotFound)
 	}
-	_, err := tg.adminClient(t).
-		HeadObject(ctx, &s3.HeadObjectInput{Bucket: aws.String(name), Key: aws.String("tampered.bin")})
-	wantStatus(t, err, http.StatusNotFound)
 	// A session signs chunks too.
 	if sess := tg.sessionOrNil(t); sess != nil {
 		tg.ensureBucket(t, writeBucket)

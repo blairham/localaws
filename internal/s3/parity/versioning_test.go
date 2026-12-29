@@ -199,13 +199,20 @@ func (tg *target) TestVersioningSuspend(t *testing.T) {
 	if got := getText(t, c, name, "s.txt"); got != "null two" {
 		t.Fatalf("current = %q", got)
 	}
+	// Two versions, the null one latest. AWS lists it first (newest first);
+	// SeaweedFS lists it last, so the order is not compared here.
 	vs := must(c.ListObjectVersions(ctx, &s3.ListObjectVersionsInput{Bucket: b}))(t)
 	ids := make([]string, 0, len(vs.Versions))
+	latest := ""
 	for _, v := range vs.Versions {
 		ids = append(ids, aws.ToString(v.VersionId))
+		if aws.ToBool(v.IsLatest) {
+			latest = aws.ToString(v.VersionId)
+		}
 	}
-	if !slices.Equal(ids, []string{"null", v1}) {
-		t.Fatalf("versions after suspending = %v", ids)
+	slices.Sort(ids)
+	if want := []string{v1, "null"}; !slices.Equal(ids, slices.Sorted(slices.Values(want))) || latest != "null" {
+		t.Fatalf("versions after suspending = %v (latest %q), want %s and null, null latest", ids, latest, v1)
 	}
 	data, _ := get(t, c, &s3.GetObjectInput{Bucket: b, Key: k, VersionId: aws.String(v1)})
 	if string(data) != "versioned" {

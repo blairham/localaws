@@ -6,6 +6,7 @@ package s3
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -27,10 +28,23 @@ import (
 // Authenticator verifies who signed a request.
 type Authenticator interface {
 	// Authenticate checks r's SigV4 signature, in its headers or presigned in
-	// its query, as of now, and returns the principal that signed it. It may
-	// read r.Body, and must leave r.Body readable from the start if it does.
-	// A request with no signature at all is ErrAnonymous.
+	// its query, as of now, and returns the principal that signed it. The
+	// body is not read: Authenticate replaces r.Body with a VerifiedBody,
+	// which checks it as it is read. A request with no signature at all is
+	// ErrAnonymous.
 	Authenticate(r *http.Request, now time.Time) (Principal, error)
+}
+
+// VerifiedBody is a request body an Authenticator checks as it is read:
+// undone from any aws-chunked framing, each chunk's signature checked, and
+// its hash and checksums compared at the end. Read reports a body that fails
+// as an *AuthError or a *BodyError in place of io.EOF, so nothing it read is
+// trusted until it has returned io.EOF.
+type VerifiedBody interface {
+	io.ReadCloser
+	// Trailer is an aws-chunked body's trailing headers (its
+	// x-amz-checksum-* values), complete once Read has returned io.EOF.
+	Trailer() http.Header
 }
 
 // Principal is a verified caller.
@@ -40,9 +54,6 @@ type Principal interface {
 	// Allowed reports whether the principal may perform an IAM action
 	// ("s3:GetObject") on a resource ("arn:aws:s3:::bucket/key").
 	Allowed(action, resource string) bool
-	// VerifyChunks checks the chunk signatures (and the trailer signature)
-	// of an aws-chunked body signed STREAMING-AWS4-HMAC-SHA256-PAYLOAD(-TRAILER).
-	VerifyChunks(r *http.Request, p *Payload) error
 }
 
 // AuthError is an Authenticator's refusal, with the S3 error code it is
@@ -54,19 +65,45 @@ type AuthError struct {
 
 func (e *AuthError) Error() string { return e.Code + ": " + e.Message }
 
+// BodyError is a body a VerifiedBody refused as it was read for what it
+// holds rather than who signed it (BadDigest, XAmzContentSHA256Mismatch,
+// IncompleteBody), with its S3 error code. Every one is a 400.
+type BodyError struct {
+	Code, Message string
+}
+
+func (e *BodyError) Error() string { return e.Code + ": " + e.Message }
+
 // ErrAnonymous is the refusal of an unsigned request.
-var ErrAnonymous = &AuthError{Code: "AccessDenied", Message: "Anonymous access is not allowed."}
+var ErrAnonymous = &AuthError{Code: codeAccessDenied, Message: "Anonymous access is not allowed."}
+
+// codeAccessDenied is S3's error code for a request its caller may not make.
+const codeAccessDenied = "AccessDenied"
 
 func authErr(err error) *awsproto.Error {
 	var ae *AuthError
 	if errors.As(err, &ae) {
 		return s3err(http.StatusForbidden, ae.Code, ae.Message)
 	}
-	return s3err(http.StatusForbidden, "AccessDenied", err.Error())
+	return s3err(http.StatusForbidden, codeAccessDenied, err.Error())
+}
+
+// bodyErr is the answer to a body that could not be read: an
+// Authenticator's refusal, or a body that is not what it was sent as.
+func bodyErr(err error) *awsproto.Error {
+	var be *BodyError
+	if errors.As(err, &be) {
+		return s3err(http.StatusBadRequest, be.Code, be.Message)
+	}
+	var ae *AuthError
+	if errors.As(err, &ae) {
+		return authErr(err)
+	}
+	return s3err(http.StatusBadRequest, "IncompleteBody", err.Error())
 }
 
 func accessDenied() *awsproto.Error {
-	return s3err(http.StatusForbidden, "AccessDenied", "Access Denied")
+	return s3err(http.StatusForbidden, codeAccessDenied, "Access Denied")
 }
 
 type principalKey struct{}
