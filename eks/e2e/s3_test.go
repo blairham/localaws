@@ -54,7 +54,7 @@ const (
 // attached. Uninstalling both opens the add-on's S3 again.
 func TestS3OnPlainKind(t *testing.T) {
 	e := setup(t)
-	const name, kubeContext = "kae2e-s3", "kind-kae2e-s3"
+	const name, kubeContext = "scratch-lca-e2e-s3", "kind-scratch-lca-e2e-s3"
 	kubeconfig := filepath.Join(e.dir, "s3-kubeconfig")
 	t.Cleanup(func() {
 		e.run(t, 5*time.Minute, "kind", "delete", "cluster", "--name", name, "--kubeconfig", kubeconfig)
