@@ -36,6 +36,18 @@ func ApplyServices(ctx context.Context, w io.Writer, c *kube.Client, f *config.F
 	})
 }
 
+// EnsureCertManager installs cert-manager, as an instance that serves TLS
+// does, when the cluster serves no cert-manager API. It is for an identity
+// that may install cluster-wide objects (the AWS pack's), so that the one
+// ApplyServices runs as needs only namespaced Issuers and Certificates.
+func EnsureCertManager(ctx context.Context, w io.Writer, c *kube.Client) error {
+	ok, err := hasCertManager(c)
+	if err != nil || ok {
+		return err
+	}
+	return installCertManager(ctx, w, c)
+}
+
 // StandIn is the workload that runs one of a data service's nodes.
 type StandIn struct {
 	// Kind is StatefulSet or Deployment.

@@ -299,8 +299,9 @@ func TestDeleteRemovesTheEngineAndItsHostPorts(t *testing.T) {
 	}
 }
 
-// The state is the gateway's: a new driver takes up the engines it lists.
-func TestStateSurvivesTheDriver(t *testing.T) {
+// The state is the gateway's, and a new gateway remembers no resource: a new
+// driver deletes the engines the last one left (a crash, a kill).
+func TestANewDriverSweepsWhatTheLastOneLeft(t *testing.T) {
 	ctx := t.Context()
 	cs := fake.NewClientset()
 	d, _ := newTestDriver(t, Options{}, cs)
@@ -308,15 +309,30 @@ func TestStateSurvivesTheDriver(t *testing.T) {
 	if _, _, err := d.Ensure(ctx, sp); err != nil {
 		t.Fatal(err)
 	}
-	d2, cl2 := newTestDriver(t, Options{}, cs)
-	if err := d2.reconcile(ctx); err != nil {
+	o, _ := Options{}.withDefaults()
+	cl := &fakeCluster{cs: cs}
+	d2, err := start(ctx, cs, cl, o)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if len(cl2.applied) != 1 || len(cl2.applied[0].RDS) != 1 {
-		t.Errorf("the new driver applied %+v", cl2.applied)
+	if _, st, _ := d2.Status(ctx, sp.Ref); st.State != Deleting && st.State != Gone {
+		t.Errorf("the left engine is %s", st.State)
 	}
-	if _, st, _ := d2.Status(ctx, sp.Ref); st.State != Creating || st.HostPorts[0].NodePort != 30510 {
-		t.Errorf("the new driver reports %+v", st)
+	if err = d2.Shutdown(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, st, _ := d2.Status(ctx, sp.Ref); st.State != Gone {
+		t.Errorf("after the sweep the left engine is %s", st.State)
+	}
+	cl.mu.Lock()
+	defer cl.mu.Unlock()
+	if len(cl.removed) == 0 || len(cl.removed[0].RDS) != 1 {
+		t.Errorf("removed %+v", cl.removed)
+	}
+	for _, f := range cl.applied {
+		if len(f.RDS) != 0 {
+			t.Errorf("the new driver applied the left engine: %+v", f)
+		}
 	}
 }
 
@@ -373,19 +389,33 @@ func TestServiceNamesFit(t *testing.T) {
 	}
 }
 
-// Close stops the background applies.
-func TestStartAndClose(t *testing.T) {
+// Shutdown stops the background applies and carries out the deletes the
+// gateway's Close asked for.
+func TestShutdownFinishesTheDeletes(t *testing.T) {
+	ctx := t.Context()
 	cs := fake.NewClientset()
 	o, _ := Options{}.withDefaults()
 	cl := &fakeCluster{cs: cs}
-	d, err := start(t.Context(), cs, cl, o)
+	d, err := start(ctx, cs, cl, o)
 	if err != nil {
 		t.Fatal(err)
 	}
-	d.Close()
+	sp := mysqlSpec()
+	if _, _, err = d.Ensure(ctx, sp); err != nil {
+		t.Fatal(err)
+	}
+	if err = d.Delete(ctx, sp.Ref); err != nil {
+		t.Fatal(err)
+	}
+	if err = d.Shutdown(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if recs := stateOf(t, cs); len(recs) != 0 {
+		t.Errorf("left in the state: %+v", recs)
+	}
 	cl.mu.Lock()
 	defer cl.mu.Unlock()
-	if len(cl.applied) > 1 {
-		t.Errorf("applied %d times", len(cl.applied))
+	if len(cl.removed) == 0 || len(cl.removed[len(cl.removed)-1].RDS) != 1 {
+		t.Errorf("removed %+v", cl.removed)
 	}
 }

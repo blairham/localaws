@@ -161,8 +161,10 @@ type Driver struct {
 }
 
 // New returns a driver for the cluster cfg reaches (in the gateway,
-// rest.InClusterConfig), with the engines StateSecret lists, and starts
-// applying them.
+// rest.InClusterConfig) and starts its background applies. The gateway
+// keeps its resources in memory, so the engines StateSecret lists from an
+// earlier gateway belong to no resource any more: the first apply deletes
+// them, as the Docker driver sweeps what its owner left.
 func New(ctx context.Context, cfg *rest.Config, o Options) (*Driver, error) {
 	o, err := o.withDefaults()
 	if err != nil {
@@ -181,19 +183,30 @@ func start(ctx context.Context, cs kubernetes.Interface, cl cluster, o Options) 
 	if err := d.load(ctx); err != nil {
 		return nil, err
 	}
+	d.gen = 1
+	if len(d.records) > 0 {
+		for _, r := range d.records {
+			r.Deleting, r.gen = true, d.gen
+		}
+		if err := d.save(ctx); err != nil {
+			return nil, err
+		}
+	}
 	ctx, d.stop = context.WithCancel(context.WithoutCancel(ctx))
 	d.done = make(chan struct{})
-	d.gen = 1
 	d.kick <- struct{}{}
 	go d.run(ctx)
 	return d, nil
 }
 
-// Close stops the background applies. The engines keep running: the next
-// driver takes them up from StateSecret.
-func (d *Driver) Close() {
+// Shutdown stops the background applies, then applies once more within
+// ctx, so the deletes the gateway's Close asked for are carried out before
+// the process ends. What it cannot finish stays in StateSecret, for the
+// next driver's sweep.
+func (d *Driver) Shutdown(ctx context.Context) error {
 	d.stop()
 	<-d.done
+	return d.reconcile(ctx)
 }
 
 // Ensure records sp's engine and returns at once: a background apply runs

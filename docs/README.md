@@ -24,6 +24,7 @@
 | [eks/config.md](eks/config.md) | The cluster file (`kind-aws.yml`): every section and default |
 | [eks/pod-identity.md](eks/pod-identity.md) | EKS Pod Identity: the webhook, the agent, per-pod credentials and trusting the CAs |
 | [eks/rds.md](eks/rds.md), [eks/elasticache.md](eks/elasticache.md), [eks/msk.md](eks/msk.md) | The RDS, ElastiCache and MSK stand-ins |
+| [eks/engines.md](eks/engines.md) | The gateway's engines on Kubernetes (`-engines kube`): the driver, the host port pool, the gateway's identity |
 
 The commands (`localaws start`, `env`, `status`, ...) and their configuration are localcloud's: see
 [localcloud](https://github.com/localcloud-io/localcloud).

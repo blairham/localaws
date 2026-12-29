@@ -6,12 +6,20 @@
 // people start it through localcloud (or its localaws alias), not by hand.
 //
 //	gateway [-listen :4566] [-services s3,sqs] [-log-format text|json] [-quiet]
-//	        [-engines none|docker] [-docker-socket /var/run/docker.sock] [-engines-owner name]
+//	        [-engines none|docker|kube] [-docker-socket /var/run/docker.sock] [-engines-owner name]
+//	        [-engines-namespace localcloud-aws-engines] [-engines-state-namespace localcloud-aws]
+//	        [-engines-host-ports 4510-4559] [-engines-node-ports 30510-30559] [-engines-host-address 127.0.0.1]
 //	gateway version
 //
 // -engines docker runs RDS, ElastiCache and MSK engines as containers on
 // the Docker daemon at -docker-socket. Access to that socket is root on
 // the Docker host: it is off unless asked for.
+//
+// -engines kube runs them in the cluster the gateway's pod is in (its
+// in-cluster config), through the eks module's services stack, in
+// -engines-namespace; each endpoint gets a NodePort from
+// -engines-node-ports, which the host reaches on the matching port of
+// -engines-host-ports (docs/eks/engines.md).
 package main
 
 import (
@@ -31,6 +39,7 @@ import (
 	"syscall"
 	"time"
 
+	kubeengines "github.com/localcloud-io/localcloud-aws/eks/engines"
 	enginesdocker "github.com/localcloud-io/localcloud-aws/internal/engines/docker"
 	"github.com/localcloud-io/localcloud-aws/internal/gateway"
 )
@@ -48,9 +57,31 @@ func main() {
 // config is the gateway's flags.
 type config struct {
 	listen, services, logFormat string
-	// engines is the engine driver: none or docker.
+	// engines is the engine driver: none, docker or kube.
 	engines, dockerSocket, enginesOwner string
-	quiet                               bool
+	// The kube driver's namespaces, pools and host address.
+	enginesNamespace, enginesStateNamespace string
+	enginesHostAddress                      string
+	hostPorts, nodePorts                    kubeengines.PortRange
+	quiet                                   bool
+}
+
+// portRangeFlag is a kubeengines.PortRange as a flag.
+type portRangeFlag struct{ r *kubeengines.PortRange }
+
+func (f portRangeFlag) String() string {
+	if f.r == nil {
+		return ""
+	}
+	return f.r.String()
+}
+
+func (f portRangeFlag) Set(s string) error {
+	r, err := kubeengines.ParsePortRange(s)
+	if err == nil {
+		*f.r = r
+	}
+	return err
 }
 
 func envOr(name, def string) string {
@@ -74,7 +105,19 @@ func parse(args []string, stderr io.Writer) (config, error) {
 	fs.StringVar(&c.logFormat, "log-format", "text", "request log format: text or json")
 	fs.BoolVar(&c.quiet, "quiet", false, "log only errors")
 	fs.StringVar(&c.engines, "engines", envOr("LOCALAWS_ENGINES", "none"),
-		"where RDS, ElastiCache and MSK run their engines: none, or docker (root-equivalent access to the Docker daemon)")
+		"where RDS, ElastiCache and MSK run their engines: none, docker (root-equivalent access to the Docker daemon), "+
+			"or kube (the gateway's own cluster)")
+	fs.StringVar(&c.enginesNamespace, "engines-namespace", kubeengines.DefaultNamespace,
+		"the namespace -engines kube runs the engines in")
+	fs.StringVar(&c.enginesStateNamespace, "engines-state-namespace", kubeengines.DefaultStateNamespace,
+		"the namespace -engines kube keeps its state Secret in: the gateway's")
+	fs.StringVar(&c.enginesHostAddress, "engines-host-address", kubeengines.DefaultHostAddress,
+		"where the host reaches -engines-host-ports, for the addresses -engines kube reports")
+	c.hostPorts, c.nodePorts = kubeengines.DefaultHostPorts, kubeengines.DefaultNodePorts
+	fs.Var(portRangeFlag{&c.hostPorts}, "engines-host-ports",
+		"the host ports the cluster's node maps to -engines-node-ports, one for one")
+	fs.Var(portRangeFlag{&c.nodePorts}, "engines-node-ports",
+		"the NodePorts -engines kube gives the engines' endpoints, one each")
 	fs.StringVar(&c.dockerSocket, "docker-socket", envOr("LOCALAWS_DOCKER_SOCKET", enginesdocker.DefaultSocket),
 		"the Docker daemon's unix socket, for -engines docker")
 	fs.StringVar(&c.enginesOwner, "engines-owner", envOr("LOCALAWS_ENGINES_OWNER", ""),
@@ -88,8 +131,11 @@ func parse(args []string, stderr io.Writer) (config, error) {
 	if c.logFormat != "text" && c.logFormat != "json" {
 		return c, fmt.Errorf("-log-format %q: text or json", c.logFormat)
 	}
-	if c.engines != "none" && c.engines != "docker" {
-		return c, fmt.Errorf("-engines %q: none or docker", c.engines)
+	if c.engines != "none" && c.engines != "docker" && c.engines != "kube" {
+		return c, fmt.Errorf("-engines %q: none, docker or kube", c.engines)
+	}
+	if c.hostPorts.Size() != c.nodePorts.Size() {
+		return c, fmt.Errorf("-engines-host-ports %s and -engines-node-ports %s differ in size", c.hostPorts, c.nodePorts)
 	}
 	_, err := c.enabled()
 	return c, err
@@ -163,6 +209,22 @@ func serve(ctx context.Context, c config, stderr io.Writer) error {
 			}
 		}()
 		opts = append(opts, gateway.WithEngines(drv))
+	}
+	if c.engines == "kube" {
+		drv, kerr := startKube(ctx, c, log.With("component", "engines"))
+		if kerr != nil {
+			return kerr
+		}
+		// After the gateway's Close, which deletes every engine: carries
+		// the deletes out before the pod ends.
+		defer func() {
+			sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
+			defer cancel()
+			if serr := drv.Shutdown(sctx); serr != nil {
+				log.Error("removing the engines", "err", serr)
+			}
+		}()
+		opts = append(opts, gateway.WithEngines(kubeDriver{drv}))
 	}
 	gw := gateway.New(enabled, Version, log, opts...)
 	// Stops what services started, such as Lambda's function runtimes.

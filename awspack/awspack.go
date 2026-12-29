@@ -19,10 +19,14 @@
 //	port       the host port clients use (default 4566)
 //	endpoint   the URL clients use (default http://localhost:<port>)
 //	node-port  on Kubernetes, the Service's node port (default 30566)
-//	engines    true runs RDS, ElastiCache and MSK engines as containers on the
-//	           session's Docker daemon (default false; Docker sessions only).
-//	           It mounts the Docker socket into the gateway, which is
-//	           root-equivalent access to the Docker host.
+//	engines    true runs RDS, ElastiCache and MSK engines (default false). On a
+//	           Docker session they are containers on the session's daemon:
+//	           the Docker socket is mounted into the gateway, which is
+//	           root-equivalent access to the Docker host. On Kubernetes they
+//	           run in the cluster through the eks stack (-engines kube): the
+//	           gateway gets a ServiceAccount with namespaced Roles only
+//	           (kubeengines.go), and the pack installs cert-manager if the
+//	           cluster has none.
 package awspack
 
 import (
@@ -118,8 +122,9 @@ type spec struct {
 	Services []string
 	Port     int
 	NodePort int
-	// Engines runs the data services' engines on the session's Docker
-	// daemon (the gateway's -engines docker, with the socket mounted).
+	// Engines runs the data services' engines: on the session's Docker
+	// daemon (the gateway's -engines docker, with the socket mounted), or
+	// in the cluster (-engines kube).
 	Engines bool
 }
 
@@ -226,12 +231,6 @@ func (p *Pack) Install(ctx context.Context, s cluster.Session, r pack.Request) (
 	b, err := p.newBackend(ctx, s)
 	if err != nil {
 		return pack.Status{}, err
-	}
-	if _, onDocker := b.(*docker); sp.Engines && !onDocker {
-		return pack.Status{}, errors.New(
-			"awspack: option engines=true runs engines on a Docker session only for now; " +
-				"on Kubernetes, RDS, ElastiCache and MSK engines come with a later release",
-		)
 	}
 	err = b.ensure(ctx, sp)
 	if err != nil {

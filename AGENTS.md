@@ -7,7 +7,7 @@ Guidance for AI coding agents working in this repository. `CLAUDE.md` imports th
 **localcloud-aws** runs AWS services on one port (4566), in memory, for tests and local development, as LocalStack does. Point any AWS SDK, the AWS CLI or Terraform at `http://localhost:4566`. It is [localcloud](https://github.com/localcloud-io/localcloud)'s AWS pack: localcloud (and its `localaws` alias) is the CLI, and this repository holds the gateway (the server and its image) and the pack (the plugin that installs it on a Kubernetes or Docker session). There is no CLI here.
 
 - Module path: `github.com/localcloud-io/localcloud-aws`, Go 1.27 (pinned in `.tool-versions`; move it and `go.mod`'s `go` directive together).
-- The **server** (`internal/gateway` and the services under it) is **stdlib only**; `go list -deps ./internal/gateway` must show no k8s package. Only the pack (`awspack/`, `cmd/pack`) imports client-go. The AWS SDK is a test dependency: the SDK tests are what prove the wire format.
+- The **server** (`internal/gateway` and the services under it) is **stdlib only**; `go list -deps ./internal/gateway` must show no k8s package. Only the pack (`awspack/`, `cmd/pack`) and `cmd/gateway` (for `-engines kube`, through the eks module's `eks/engines`, adapted to `internal/engines` in `cmd/gateway/kube.go`) import client-go. The AWS SDK is a test dependency: the SDK tests are what prove the wire format.
 - The pack implements `github.com/localcloud-io/localcloud/pack`'s contract and must pass its conformance suite. The contract is v0 until a second pack passes it: a change it needs is a localcloud change first.
 - Coverage grows by hand-writing services in priority order (decided 2026-12-25), not by generating them from the Smithy models. The kind-aws `addons/awsapi` gateway (RDS, ElastiCache, MSK control planes over real engines) is to be folded in here.
 - Changing the services an installation runs is the gateway's runtime selection (`POST /_localaws/services`), never a pod roll or a new container: only a new image (or, on Docker, a new port or endpoint) replaces the gateway. `TestKubeDoesNotRollThePodForAChangeOfServices` and `TestDockerKeepsTheContainerForAChangeOfServices` hold it.
@@ -36,9 +36,9 @@ root one.
 ## Layout
 
 ```
-cmd/gateway/          the server's main: -listen, -services, -log-format, -quiet, -engines none|docker, -docker-socket, -engines-owner; what the image runs
+cmd/gateway/          the server's main: -listen, -services, -log-format, -quiet, -engines none|docker|kube, -docker-socket, -engines-owner, the kube driver's -engines-namespace, -engines-state-namespace, -engines-host-ports, -engines-node-ports, -engines-host-address; kube.go adapts eks/engines to internal/engines; what the image runs
 cmd/pack/             the AWS pack's plugin main (ghcr.io/localcloud-io/cloud/aws/pack, family cloud-pack-aws)
-awspack/              the pack: Info/Install/Status/Access/Reset/Uninstall; kube.go (namespace localcloud-aws, Deployment and NodePort Service, the API server's service proxy), docker.go (the Docker Engine API, container localcloud-aws on 127.0.0.1)
+awspack/              the pack: Info/Install/Status/Access/Reset/Uninstall; kube.go (namespace localcloud-aws, Deployment and NodePort Service, the API server's service proxy), kubeengines.go (engines=true on Kubernetes: the engines' namespace, the gateway's ServiceAccount and Roles, cert-manager), docker.go (the Docker Engine API, container localcloud-aws on 127.0.0.1)
 internal/gateway/     the edge router; sdk_test.go drives every service with the real AWS SDK for Go
 internal/console/     serves the embedded web console at / to browsers (IsPageLoad), assets under /_localaws/ui/; a placeholder when unbuilt
 web/                  the console: React + Cloudscape + AWS SDK v3, calling the real APIs on the same origin
@@ -72,16 +72,25 @@ against the image.
 
 **Engines on Docker are opt-in and must stay so.** The pack's `engines: true` (the gateway's `-engines docker`)
 mounts the Docker socket into the gateway and runs it as root in its container: root-equivalent access to the Docker
-host. Never make it a default, and keep the warning in `docs/reference/pack.md` and `docs/reference/gateway.md`. The
-option is refused on Kubernetes until a Kubernetes driver exists. A change of `engines` replaces the gateway's
-container (the socket mount is set at creation); a change of services still never does.
+host. Never make it a default, and keep the warning in `docs/reference/pack.md` and `docs/reference/gateway.md`. A
+change of `engines` replaces the gateway's container (the socket mount is set at creation); a change of services
+still never does.
+
+**Engines on Kubernetes** (the same option; the gateway's `-engines kube`, `eks/engines`) run as a services instance
+of the eks stack in `localcloud-aws-engines`, made from the driver's state Secret alone. The gateway's identity is
+namespaced Roles only (`awspack/kubeengines.go`, every rule listed in `docs/reference/pack.md`): keep it that way, and
+document any rule you add there. cert-manager, the one cluster-wide thing, is the pack's to install with the
+session's identity. The host port pool (4510-4559, NodePorts 30510-30559) is approved; `docs/eks/engines.md` has the
+design.
 
 ## The eks module
 
 `eks/` is [kind-aws](https://github.com/blairham/kind-aws) (copied without history at its 541fde6), a Go module of its
 own: a kind cluster shaped like EKS, and the data services (RDS, ElastiCache, MSK, S3 and STS stand-ins over real
-engines) for any cluster. go.work joins it to the root module; neither requires the other, and the gateway does not
-import it. Its packages:
+engines) for any cluster. go.work joins it to the root module. The root module requires it (with
+`replace => ./eks`, so the image's `GOWORK=off` build uses this tree) for `cmd/gateway` and `awspack` only; the eks
+module never requires the root, and `internal/gateway` never imports it. Release-please versions it with the root
+(`linked-versions`), tagged `eks/vX.Y.Z` beside the root's `vX.Y.Z`. Its packages:
 
 ```
 eks/                  the root package (package eks): cluster-providers add-ons on a cluster.Session. Cluster (the
@@ -90,6 +99,10 @@ eks/                  the root package (package eks): cluster-providers add-ons 
                       pinned by TestServicesAddonOutputsAreStable and testdata/services-outputs.golden.json
 eks/config/           kind-aws.yml: every section, AWS's rules (cited), the engine versions with their pinned images
 eks/stack/            every add-on's objects, server-side applied (field manager kind-aws); the services layer
+                      (engines.go: ApplyServices, RemoveServices, StandIns, WithAssociationsLease for eks/engines)
+eks/engines/          the gateway's Kubernetes engines driver (-engines kube): a spec becomes a services file entry
+                      (translate.go, pinned by testdata/services.golden.json), kept in a Secret and applied as one
+                      instance; readiness from the workloads; NodePorts from the host port pool (ports.go)
 eks/podidentity/      the Pod Identity webhook and agent, stateless per-pod sessions, trusting the CAs in a pod
 eks/alb/              the ALB stand-in's router; eks/kube/ the client helpers
 eks/provider/         kind-aws as a cluster-providers provider (Driver name kind-aws): Ensure, Grant, sessions

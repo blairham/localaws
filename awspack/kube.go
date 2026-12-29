@@ -42,6 +42,8 @@ type kube struct {
 	// proxy reaches the gateway through the API server's service proxy;
 	// tests replace it, since a fake clientset has no proxy.
 	proxy func(ctx context.Context, method, path string, body []byte) ([]byte, int, error)
+	// stack is the eks stack, for the engines option (kubeengines.go).
+	stack enginesStack
 	poll  time.Duration
 }
 
@@ -54,7 +56,11 @@ func newKube(ctx context.Context, s cluster.Session) (*kube, error) {
 	if err != nil {
 		return nil, fmt.Errorf("awspack: %w", err)
 	}
-	k := &kube{c: c, poll: time.Second}
+	st, err := newEKSStack(cfg)
+	if err != nil {
+		return nil, fmt.Errorf("awspack: %w", err)
+	}
+	k := &kube{c: c, poll: time.Second, stack: st}
 	k.proxy = k.serviceProxy
 	return k, nil
 }
@@ -75,6 +81,7 @@ func (k *kube) objects(sp spec) (*corev1.Namespace, *appsv1.Deployment, *corev1.
 				annotationEndpoint: sp.Endpoint,
 				annotationPort:     strconv.Itoa(sp.Port),
 				annotationServices: strings.Join(sp.Services, ","),
+				annotationEngines:  strconv.FormatBool(sp.Engines),
 			},
 		},
 		Spec: appsv1.DeploymentSpec{
@@ -112,6 +119,12 @@ func (k *kube) objects(sp spec) (*corev1.Namespace, *appsv1.Deployment, *corev1.
 			},
 		},
 	}
+	if sp.Engines {
+		pod := &dep.Spec.Template.Spec
+		pod.ServiceAccountName = serviceAccount
+		pod.Containers[0].Args = append(pod.Containers[0].Args, "-engines", "kube",
+			"-engines-namespace", enginesNamespace, "-engines-state-namespace", namespace)
+	}
 	svc := &corev1.Service{
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace, Labels: labels()},
 		Spec: corev1.ServiceSpec{
@@ -137,6 +150,11 @@ func (k *kube) ensure(ctx context.Context, sp spec) error {
 		!apierrors.IsAlreadyExists(err) {
 		return fmt.Errorf("awspack: namespace %s: %w", namespace, err)
 	}
+	if sp.Engines {
+		if err := k.ensureEngines(ctx); err != nil {
+			return err
+		}
+	}
 	if err := k.ensureDeployment(ctx, dep, sp.Image); err != nil {
 		return fmt.Errorf("awspack: the gateway's Deployment: %w", err)
 	}
@@ -153,14 +171,22 @@ func (k *kube) ensure(ctx context.Context, sp spec) error {
 			return fmt.Errorf("awspack: the gateway's Service: %w", err)
 		}
 	}
-	return k.waitAvailable(ctx)
+	if err := k.waitAvailable(ctx); err != nil {
+		return err
+	}
+	if !sp.Engines {
+		// Turned off, or never on: the gateway that ran engines is gone.
+		return k.removeEngines(ctx)
+	}
+	return nil
 }
 
 // ensureDeployment creates dep, or updates the one there. The annotations
 // follow every Install. The pod template changes, and so the pod rolls and
-// its state is lost, only for a new image: a change of services is the
-// gateway's runtime selection, which Install makes next, and rewriting the
-// starting services here would roll the pod for it.
+// its state is lost, only for a new image or a change of the engines option
+// (its flags and identity): a change of services is the gateway's runtime
+// selection, which Install makes next, and rewriting the starting services
+// here would roll the pod for it.
 func (k *kube) ensureDeployment(ctx context.Context, dep *appsv1.Deployment, image string) error {
 	deps := k.c.AppsV1().Deployments(namespace)
 	old, err := deps.Get(ctx, name, metav1.GetOptions{})
@@ -171,12 +197,21 @@ func (k *kube) ensureDeployment(ctx context.Context, dep *appsv1.Deployment, ima
 	if err != nil {
 		return err
 	}
+	// A Deployment from before the option has no annotation: engines off.
+	enginesChanged := annotatedEngines(old) != annotatedEngines(dep)
 	old.Annotations = dep.Annotations
-	if cs := old.Spec.Template.Spec.Containers; len(cs) != 1 || cs[0].Image != image {
+	if cs := old.Spec.Template.Spec.Containers; len(cs) != 1 || cs[0].Image != image || enginesChanged {
 		old.Spec.Template.Spec.Containers = dep.Spec.Template.Spec.Containers
+		old.Spec.Template.Spec.ServiceAccountName = dep.Spec.Template.Spec.ServiceAccountName
 	}
 	_, err = deps.Update(ctx, old, metav1.UpdateOptions{})
 	return err
+}
+
+// annotatedEngines is the engines option d was installed with.
+func annotatedEngines(d *appsv1.Deployment) bool {
+	on, _ := strconv.ParseBool(d.Annotations[annotationEngines]) //nolint:errcheck // off unless it says true
+	return on
 }
 
 // waitAvailable returns once the Deployment's newest pod is ready.
@@ -235,7 +270,7 @@ func (k *kube) installed(ctx context.Context) (spec, bool, error) {
 		return spec{}, false, fmt.Errorf("awspack: the gateway's Deployment: %w", err)
 	}
 	port, _ := strconv.Atoi(d.Annotations[annotationPort]) //nolint:errcheck // zero for an annotation that is not a number
-	sp := spec{Endpoint: d.Annotations[annotationEndpoint], Port: port}
+	sp := spec{Endpoint: d.Annotations[annotationEndpoint], Port: port, Engines: annotatedEngines(d)}
 	if s := d.Annotations[annotationServices]; s != "" {
 		sp.Services = strings.Split(s, ",")
 	}
@@ -288,5 +323,6 @@ func (k *kube) remove(ctx context.Context) error {
 	if !apierrors.IsNotFound(err) {
 		return err
 	}
-	return nil
+	// The gateway is gone, and nothing applies the engines again.
+	return k.removeEngines(ctx)
 }
