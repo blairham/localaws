@@ -13,6 +13,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/credentials"
+	"github.com/aws/aws-sdk-go-v2/service/elasticache"
 	"github.com/aws/aws-sdk-go-v2/service/rds"
 	"github.com/blairham/cluster-providers/cluster"
 	"github.com/localcloud-io/localcloud/pack"
@@ -25,6 +26,26 @@ import (
 // service running (no engine), so a service the image does not route, or
 // answers in the wrong shape, fails the run.
 var probes = map[string]func(ctx context.Context, cfg aws.Config) error{
+	"elasticache": func(ctx context.Context, cfg aws.Config) error {
+		c := elasticache.NewFromConfig(cfg)
+		v, err := c.DescribeCacheEngineVersions(ctx, &elasticache.DescribeCacheEngineVersionsInput{
+			Engine: aws.String("valkey"),
+		})
+		if err != nil {
+			return err
+		}
+		if len(v.CacheEngineVersions) == 0 {
+			return errors.New("no valkey engine versions")
+		}
+		g, err := c.DescribeReplicationGroups(ctx, &elasticache.DescribeReplicationGroupsInput{})
+		if err != nil {
+			return err
+		}
+		if len(g.ReplicationGroups) != 0 {
+			return fmt.Errorf("a fresh install has %d replication groups", len(g.ReplicationGroups))
+		}
+		return nil
+	},
 	"rds": func(ctx context.Context, cfg aws.Config) error {
 		c := rds.NewFromConfig(cfg)
 		v, err := c.DescribeDBEngineVersions(ctx, &rds.DescribeDBEngineVersionsInput{Engine: aws.String("postgres")})

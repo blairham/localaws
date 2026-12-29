@@ -18,7 +18,7 @@ repository holds the gateway (the server, and the image `ghcr.io/localcloud-io/l
 
 > [!NOTE]
 > **Pre-release.** The first release, v0.0.0, is not out yet, so the Homebrew formula, the archives, the image and
-> the published pack below arrive with it; until then, build from source. Fifteen services answer today; see
+> the published pack below arrive with it; until then, build from source. Sixteen services answer today; see
 > [Known gaps](#known-gaps) for what does not.
 
 ## Why
@@ -140,9 +140,9 @@ The commands and their configuration are [localcloud](https://github.com/localcl
   aliases, layers, function URLs, image packages or event source mappings
   ([#24](https://github.com/localcloud-io/localcloud-aws/issues/24)).
 - **Services not here yet** ([#5](https://github.com/localcloud-io/localcloud-aws/issues/5)): ECR next, then the rest of AWS;
-  ElastiCache and MSK control planes are to come from kind-aws
-  ([#6](https://github.com/localcloud-io/localcloud-aws/issues/6)). RDS's engines need a driver, which is not
-  wired in yet: today CreateDBInstance says so.
+  the MSK control plane is to come from kind-aws
+  ([#6](https://github.com/localcloud-io/localcloud-aws/issues/6)). RDS's and ElastiCache's engines need a driver,
+  which is not wired in yet: today their creates say so.
 - **A restarted pod** runs the services it was first installed with until the next `localaws start`: changing
   services is a runtime change, which does not roll the pod.
 

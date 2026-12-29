@@ -52,6 +52,7 @@ internal/logs/        JSON (Logs_20140328); filter.go is the filter-pattern engi
 internal/secretsmanager/, internal/ssm/, internal/sts/
 internal/engines/     the Engines interface the data services (RDS, ...) run real engines through: Ensure, Status, Restart, Delete; None (no driver: every Create is refused, saying what is missing) and Fake (tests); stdlib only, a driver is handed in with gateway.WithEngines
 internal/rds/         query protocol; DB instances over engines (instances.go), subnet and parameter groups (groups.go, stored), engine versions (versions.go)
+internal/elasticache/ query protocol; replication groups (cluster mode disabled) and single-node cache clusters over engines (caches.go), subnet groups and tags (elasticache.go), engine versions (versions.go)
 ```
 
 A data service keeps its control-plane state itself and reports the engine's status (creating, then available), never

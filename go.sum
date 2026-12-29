@@ -24,6 +24,8 @@ github.com/aws/aws-sdk-go-v2/service/dynamodb v1.76.3 h1:x27Mbc5YBxkoLnhLGB5427N
 github.com/aws/aws-sdk-go-v2/service/dynamodb v1.76.3/go.mod h1:Q8p5S9IySMybYVSgHDfx3SpKqE2rXD98OqGb4WbpIbI=
 github.com/aws/aws-sdk-go-v2/service/ec2 v1.358.0 h1:JeA3SM5JOo+m1HNH00lsk71YNkRbQM2ec5h2oJ5/Lwo=
 github.com/aws/aws-sdk-go-v2/service/ec2 v1.358.0/go.mod h1:pq032Hh/0ysJf3obADMJxDg8YVlsSJ/aXy3Mk3V6nII=
+github.com/aws/aws-sdk-go-v2/service/elasticache v1.68.4 h1:Z+qD/OxzHbiRuDX8OvBANJeDGSEIuQL8XjfCSCZ+LYU=
+github.com/aws/aws-sdk-go-v2/service/elasticache v1.68.4/go.mod h1:UFHR+8mP6qDFVwBhSWCRfm2nh5u7MeqL3aIQ8+LKGmA=
 github.com/aws/aws-sdk-go-v2/service/eventbridge v1.57.3 h1:vy4CV7JnuXTUUOHyidDD7xB3chDbVeLPNFWtMnKR+w8=
 github.com/aws/aws-sdk-go-v2/service/eventbridge v1.57.3/go.mod h1:JUTpc3KoFhIoFuGHqGA1amxCr19YrwrceS6PYkTcZqk=
 github.com/aws/aws-sdk-go-v2/service/iam v1.72.3 h1:n3pUi8P6JsrE2iKV4IEVrdGeQpJZasIXDoukESg++Pk=
