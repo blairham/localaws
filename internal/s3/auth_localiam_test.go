@@ -101,7 +101,8 @@ func TestSessionPolicy(t *testing.T) {
 		"unknown element": `{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"s3:*","Resource":"*","Bogus":1}]}`,
 		"a Condition":     `{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"s3:*","Resource":"*","Condition":{"Bool":{"aws:SecureTransport":"true"}}}]}`,
 	} {
-		if la.session(&verify.SessionClaims{Policies: base, SessionPolicy: spol}).Allowed("s3:GetObject", "arn:aws:s3:::r/k") {
+		if la.session(&verify.SessionClaims{Policies: base, SessionPolicy: spol}).
+			Allowed("s3:GetObject", "arn:aws:s3:::r/k") {
 			t.Errorf("a session policy with %s allows a request", name)
 		}
 	}
