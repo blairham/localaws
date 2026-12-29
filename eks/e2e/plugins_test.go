@@ -973,9 +973,19 @@ func allReady(ctx context.Context, cs kubernetes.Interface, ns string) (bool, er
 // cluster is still there to ask.
 func logNotReady(ctx context.Context, t *testing.T, cs kubernetes.Interface, ns string) {
 	t.Helper()
-	pods, err := cs.CoreV1().Pods(ns).List(ctx, metav1.ListOptions{})
+	if deps, err := cs.AppsV1().Deployments(ns).List(ctx, metav1.ListOptions{}); err == nil {
+		for _, d := range deps.Items {
+			t.Logf("Deployment %s/%s: %d ready, %d replicas", ns, d.Name, d.Status.ReadyReplicas, d.Status.Replicas)
+		}
+	}
+	if dss, err := cs.AppsV1().DaemonSets(ns).List(ctx, metav1.ListOptions{}); err == nil {
+		for _, d := range dss.Items {
+			t.Logf("DaemonSet %s/%s: %d of %d ready", ns, d.Name, d.Status.NumberReady, d.Status.DesiredNumberScheduled)
+		}
+	}
+	pods, err := cs.CoreV1().Pods("").List(ctx, metav1.ListOptions{})
 	if err != nil {
-		t.Logf("pods in %s: %v", ns, err)
+		t.Logf("pods: %v", err)
 		return
 	}
 	for i := range pods.Items {
@@ -983,7 +993,7 @@ func logNotReady(ctx context.Context, t *testing.T, cs kubernetes.Interface, ns 
 		if podReady(p) {
 			continue
 		}
-		t.Logf("pod %s/%s: %s %s", ns, p.Name, p.Status.Phase, p.Status.Message)
+		t.Logf("pod %s/%s: %s %s", p.Namespace, p.Name, p.Status.Phase, p.Status.Message)
 		for _, c := range p.Status.ContainerStatuses {
 			t.Logf("  container %s: ready=%t restarts=%d state=%+v", c.Name, c.Ready, c.RestartCount, c.State)
 		}
