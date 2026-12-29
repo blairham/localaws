@@ -225,9 +225,17 @@ type RDS struct {
 
 // S3 is the S3 stand-in.
 type S3 struct {
-	Storage string   `json:"storage,omitempty"`
-	Buckets []string `json:"buckets,omitempty"`
-	Port    int32    `json:"port,omitempty"`
+	Storage string `json:"storage,omitempty"`
+	// Image is the localcloud-aws gateway image that serves S3; empty is the
+	// one released with this eks module (a development build's is
+	// localcloud-aws:dev).
+	Image string `json:"image,omitempty"`
+	// LocalAWSNamespace is where the cluster's localaws add-on runs, when it
+	// has one: its gateway then serves this S3, and none of ours runs.
+	// Empty is localcloud-aws.
+	LocalAWSNamespace string   `json:"localawsNamespace,omitempty"`
+	Buckets           []string `json:"buckets,omitempty"`
+	Port              int32    `json:"port,omitempty"`
 }
 
 // ECR is the ECR stand-in: a registry every node pulls the named ECR

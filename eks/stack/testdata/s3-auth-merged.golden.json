@@ -1,0 +1,97 @@
+{
+  "identities": [
+    {
+      "name": "localaws",
+      "accessKeyId": "test",
+      "secretAccessKey": "test",
+      "admin": true
+    },
+    {
+      "name": "kind-aws-admin",
+      "accessKeyId": "KINDAWSADMINtest",
+      "secretAccessKey": "adminsecret",
+      "admin": true
+    },
+    {
+      "name": "kind-aws-admin",
+      "accessKeyId": "KINDAWSADMINtest",
+      "secretAccessKey": "adminsecret",
+      "admin": true
+    },
+    {
+      "name": "app.api",
+      "accessKeyId": "AKIAAPI",
+      "secretAccessKey": "sa",
+      "policy": {
+        "Statement": [
+          {
+            "Effect": "Allow",
+            "Action": [
+              "s3:GetObject*",
+              "s3:ListBucket*"
+            ],
+            "Resource": [
+              "arn:aws:s3:::data",
+              "arn:aws:s3:::data/*",
+              "arn:aws:s3:::logs",
+              "arn:aws:s3:::logs/*"
+            ]
+          },
+          {
+            "Effect": "Allow",
+            "Action": [
+              "s3:PutObject*",
+              "s3:DeleteObject*",
+              "s3:AbortMultipartUpload",
+              "s3:ListMultipartUploadParts"
+            ],
+            "Resource": [
+              "arn:aws:s3:::data/*"
+            ]
+          }
+        ],
+        "Version": "2012-10-17"
+      }
+    },
+    {
+      "name": "app.none",
+      "accessKeyId": "AKIANONE",
+      "secretAccessKey": "sn",
+      "policy": {
+        "Statement": [
+          {
+            "Effect": "Deny",
+            "Action": [
+              "s3:*"
+            ],
+            "Resource": [
+              "*"
+            ]
+          }
+        ],
+        "Version": "2012-10-17"
+      }
+    }
+  ],
+  "sessions": {
+    "issuer": "kind-aws",
+    "key": "YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE=",
+    "policies": {
+      "kind-aws-pod-identity": {
+        "Version": "2012-10-17",
+        "Statement": [
+          {
+            "Effect": "Allow",
+            "Action": [
+              "s3:*"
+            ],
+            "Resource": [
+              "arn:aws:s3:::*",
+              "arn:aws:s3:::*/*"
+            ]
+          }
+        ]
+      }
+    }
+  }
+}

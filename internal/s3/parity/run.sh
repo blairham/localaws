@@ -19,7 +19,9 @@
 # scratch-s3parity-* and removed on exit.
 set -euo pipefail
 
-# kind-aws addons/stack/s3.go SeaweedFSImage: move the two together.
+# The SeaweedFS kind-aws ran (blairham/kind-aws addons/stack/s3.go
+# SeaweedFSImage) before the eks module's S3 stand-in became this gateway:
+# the oracle S3 is held to.
 SEAWEEDFS_IMAGE=chrislusf/seaweedfs:4.57
 ISSUER=kind-aws
 

@@ -483,13 +483,23 @@ type Health struct {
 	Version  string            `json:"version"`
 	Uptime   string            `json:"uptime"`
 	Services map[string]string `json:"services"`
+	// S3Auth is what S3 checks requests against when its auth config is
+	// reloaded (-auth sigv4 or auto): "open", "sha256:<hex>" of the config
+	// file in use, or "closed: <reason>" while it refuses every request.
+	S3Auth string `json:"s3Auth,omitempty"`
 }
+
+// authStater is an Authenticator that says what it checks against.
+type authStater interface{ AuthState() string }
 
 func (g *Gateway) health() Health {
 	out := Health{
 		Version:  g.version,
 		Uptime:   time.Since(g.started).Round(time.Second).String(),
 		Services: map[string]string{},
+	}
+	if a, ok := g.s3.Auth.(authStater); ok {
+		out.S3Auth = a.AuthState()
 	}
 	g.mu.RLock()
 	defer g.mu.RUnlock()

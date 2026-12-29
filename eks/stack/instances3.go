@@ -19,6 +19,7 @@ import (
 
 	"github.com/localcloud-io/localcloud-aws/eks/config"
 	"github.com/localcloud-io/localcloud-aws/eks/internal/output"
+	"github.com/localcloud-io/localcloud-aws/eks/internal/s3sync"
 	"github.com/localcloud-io/localcloud-aws/eks/kube"
 	"github.com/localcloud-io/localcloud-aws/eks/podidentity"
 )
@@ -29,35 +30,22 @@ import (
 // endpoint, AWS_ENDPOINT_URL_S3. The real S3 names are not rewritten: clients
 // dial them over TLS, and pods do not trust the instance's CA.
 
-// s3Actions are the SeaweedFS actions an association's grants allow, each on
-// one bucket: read gets and lists, write also puts and deletes, as
-// podidentity.SessionPolicy has it on a kind-aws cluster. Never nil: an
-// identity without grants is known and refused, not unknown.
-func s3Actions(grants *config.S3Access) []string {
-	actions := []string{}
-	if grants == nil {
-		return actions
-	}
-	for _, b := range slices.Concat(grants.Read, grants.Write) {
-		actions = append(actions, "Read:"+b, "List:"+b)
-	}
-	for _, b := range grants.Write {
-		actions = append(actions, "Write:"+b)
-	}
-	slices.Sort(actions)
-	return slices.Compact(actions)
-}
-
-// instanceIdentities is a services instance's SeaweedFS identity config: its
-// admin, and every association's static keys with its grants.
-func instanceIdentities(f *config.File, admin podidentity.Keys, keys iamKeys) ([]byte, error) {
-	ids := []seaweedIdentity{adminIdentity(admin)}
+// instanceAuth is a services instance's auth config: its admin, every
+// association's static keys allowed its grants (read gets and lists, write
+// also puts and deletes, each on the buckets named), and, on a kind-aws
+// cluster, the agent's sessions.
+func instanceAuth(f *config.File, admin podidentity.Keys, keys iamKeys, sessionKey string) ([]byte, error) {
+	var ids []s3AuthIdentity
 	for _, a := range f.PodIdentity {
 		if k, ok := keys[a.Key()]; ok {
-			ids = append(ids, newIdentity(serviceName(a), k, s3Actions(a.S3)))
+			id, err := grantIdentity(serviceName(a), k, a.S3)
+			if err != nil {
+				return nil, err
+			}
+			ids = append(ids, id)
 		}
 	}
-	return json.MarshalIndent(seaweedIdentities{ids}, "", "  ")
+	return s3Auth(admin, ids, sessionKey)
 }
 
 // instanceS3 runs a services instance's S3 stand-in, keeping the admin's keys
@@ -73,18 +61,24 @@ func instanceS3(ctx context.Context, w io.Writer, c *kube.Client, in Instance, f
 	if !found {
 		admin = *newS3Admin()
 	}
-	ids, err := instanceIdentities(f, admin, keys)
+	auth, err := instanceAuth(f, admin, keys, in.SessionKey)
 	if err != nil {
 		return err
 	}
-	var iam []byte
-	if in.SessionKey != "" {
-		if iam, err = s3IAMConfig(&podidentity.Config{SessionKey: in.SessionKey}); err != nil {
-			return err
-		}
-	}
-	return c.Apply(ctx, w, seaweedObjects(in, f.S3, ids, iam)...)
+	return applyS3(ctx, w, c, in, f.S3, auth)
 }
+
+// seaweedIdentities is the identity config of the S3 stand-in before this
+// one (SeaweedFS's), read only for its admin's keys, which an upgrade keeps.
+type seaweedIdentities struct {
+	Identities []struct {
+		Name        string              `json:"name"`
+		Credentials []map[string]string `json:"credentials"`
+	} `json:"identities"`
+}
+
+// seaweedIdentitiesFile is where SeaweedFS's identity config was.
+const seaweedIdentitiesFile = "s3.json"
 
 // instanceS3Admin is the admin's keys in an instance's S3 config, and
 // whether it has one.
@@ -96,9 +90,22 @@ func instanceS3Admin(ctx context.Context, c *kube.Client, ns string) (admin podi
 	if err != nil {
 		return admin, false, err
 	}
+	if raw, ok := s.Data[s3AuthFile]; ok {
+		var auth s3AuthConfig
+		if err := json.Unmarshal(raw, &auth); err != nil {
+			return admin, false, fmt.Errorf("the %s/%s Secret's %s: %w", ns, s3ConfigSecret, s3AuthFile, err)
+		}
+		for _, id := range auth.Identities {
+			if id.Name == s3AdminName {
+				return podidentity.Keys{AccessKeyID: id.AccessKeyID, SecretAccessKey: id.SecretAccessKey}, true, nil
+			}
+		}
+		return admin, false, fmt.Errorf("the %s/%s Secret has no %s identity", ns, s3ConfigSecret, s3AdminName)
+	}
+	// An instance SeaweedFS served: its admin's keys carry over.
 	var ids seaweedIdentities
-	if err := json.Unmarshal(s.Data[s3IdentitiesFile], &ids); err != nil {
-		return admin, false, fmt.Errorf("the %s/%s Secret's %s: %w", ns, s3ConfigSecret, s3IdentitiesFile, err)
+	if err := json.Unmarshal(s.Data[seaweedIdentitiesFile], &ids); err != nil {
+		return admin, false, fmt.Errorf("the %s/%s Secret's %s: %w", ns, s3ConfigSecret, seaweedIdentitiesFile, err)
 	}
 	for _, id := range ids.Identities {
 		if id.Name == s3AdminName && len(id.Credentials) > 0 {
@@ -110,23 +117,30 @@ func instanceS3Admin(ctx context.Context, c *kube.Client, ns string) (admin podi
 	return admin, false, fmt.Errorf("the %s/%s Secret has no %s identity", ns, s3ConfigSecret, s3AdminName)
 }
 
-// createBuckets creates the instance's buckets with SeaweedFS's own shell,
-// run in its pod, so nothing on this machine needs an S3 client or a port
-// forward to it. The shell's exit status does not say whether a bucket was
-// made (it exits 0 when it cannot reach its master, and 1 for a bucket that
-// already exists), so the buckets are listed after and each must be there.
+// createBuckets creates the instance's buckets through the S3 API, with the
+// admin's keys, over a port forward to the stand-in: once its S3 checks
+// requests against the auth config this install wrote, each missing bucket is
+// created (one already there is fine), then all are listed, and each must be
+// there.
 func createBuckets(ctx context.Context, w io.Writer, c *kube.Client, in Instance, f *config.File) error {
 	if f.S3 == nil || len(f.S3.Buckets) == 0 {
 		return nil
 	}
-	var last error
-	// SeaweedFS's pod is ready a moment before its master answers the shell.
-	err := kube.Poll(ctx, time.Minute, func(ctx context.Context) (bool, error) {
-		last = ensureBuckets(ctx, c, in.Namespace, f.S3.Buckets)
-		return last == nil, nil
-	})
+	admin, _, err := instanceS3Admin(ctx, c, in.Namespace)
 	if err != nil {
-		return errors.Join(err, last)
+		return err
+	}
+	state, err := expectedS3Auth(ctx, c, in.Namespace)
+	if err != nil {
+		return err
+	}
+	endpoint, stop, err := forwardToPod(ctx, c, in.Namespace, servicesSelector(componentS3), s3InternalPort)
+	if err != nil {
+		return err
+	}
+	defer stop()
+	if err := ensureBuckets(ctx, endpoint, state, f.Region, admin, f.S3.Buckets, localawsWait); err != nil {
+		return err
 	}
 	for _, b := range f.S3.Buckets {
 		output.Progress(w, "  bucket %s", b)
@@ -134,59 +148,82 @@ func createBuckets(ctx context.Context, w io.Writer, c *kube.Client, in Instance
 	return nil
 }
 
-// ensureBuckets creates each bucket that is missing in the namespace's
-// SeaweedFS, then checks every one is listed.
-func ensureBuckets(ctx context.Context, c *kube.Client, ns string, buckets []string) error {
-	pods, err := c.CS.CoreV1().Pods(ns).List(ctx, metav1.ListOptions{LabelSelector: servicesSelector(componentS3)})
+// ensureBuckets waits for the S3 at endpoint to check requests against
+// state, creates each bucket with the admin's keys, and checks every one is
+// listed.
+func ensureBuckets(
+	ctx context.Context, endpoint, state, region string, admin podidentity.Keys, buckets []string,
+	timeout time.Duration,
+) error {
+	if err := waitS3Auth(ctx, endpoint, state, timeout); err != nil {
+		return err
+	}
+	cl := s3sync.New(endpoint, region, admin.AccessKeyID, admin.SecretAccessKey)
+	if err := s3sync.EnsureBuckets(ctx, cl, buckets); err != nil {
+		return err
+	}
+	missing, err := s3sync.MissingBuckets(ctx, cl, buckets)
 	if err != nil {
 		return err
 	}
-	i := slices.IndexFunc(pods.Items, podReady)
-	if i < 0 {
-		return fmt.Errorf("the S3 stand-in in namespace %s has no ready pod", ns)
-	}
-	out, errOut, err := c.Exec(ctx, ns, pods.Items[i].Name, seaweedContainer,
-		[]string{"weed", "shell"}, strings.NewReader(bucketScript(buckets)))
-	if missing := missingBuckets(out, buckets); len(missing) > 0 {
-		return errors.Join(fmt.Errorf("SeaweedFS in namespace %s does not list bucket %s: %s",
-			ns, strings.Join(missing, ", "), strings.TrimSpace(out+errOut)), err)
+	if len(missing) > 0 {
+		return fmt.Errorf("the S3 stand-in does not list bucket %s", strings.Join(missing, ", "))
 	}
 	return nil
 }
 
-// seaweedContainer is SeaweedFS's container in its pod.
-const seaweedContainer = "seaweedfs"
-
-// bucketScript is weed shell's input: create each bucket, then list them
-// all. Creating one that exists only prints that it does.
-func bucketScript(buckets []string) string {
-	var b strings.Builder
-	for _, name := range buckets {
-		fmt.Fprintf(&b, "s3.bucket.create -name %s\n", name)
+// expectedS3Auth is the state the S3 serving the instance in ns checks
+// requests against once its last install is live: its own auth config's, or
+// the localaws add-on's merge.
+func expectedS3Auth(ctx context.Context, c *kube.Client, ns string) (string, error) {
+	s, err := c.CS.CoreV1().Secrets(ns).Get(ctx, s3ConfigSecret, metav1.GetOptions{})
+	if err != nil {
+		return "", err
 	}
-	b.WriteString("s3.bucket.list\n")
-	return b.String()
+	lns, attached := s.Annotations[localawsAnnotation]
+	if !attached {
+		return authState(s.Data[s3AuthFile]), nil
+	}
+	la, err := c.CS.CoreV1().Secrets(lns).Get(ctx, LocalAWSAuthSecret, metav1.GetOptions{})
+	if err != nil {
+		return "", err
+	}
+	return authState(la.Data[localawsAuth]), nil
 }
 
-// missingBuckets are the buckets weed shell's s3.bucket.list output does not
-// show. Each bucket is a line of its own, its name first, indented.
-func missingBuckets(out string, buckets []string) []string {
-	listed := map[string]bool{}
-	for line := range strings.Lines(out) {
-		if !strings.HasPrefix(line, " ") && !strings.HasPrefix(line, "\t") {
-			continue
-		}
-		if fields := strings.Fields(line); len(fields) > 1 && strings.HasPrefix(fields[1], "size:") {
-			listed[fields[0]] = true
-		}
+// detachS3 takes the instance in ns out of the localaws add-on's S3, when
+// it is in it.
+func detachS3(ctx context.Context, w io.Writer, c *kube.Client, ns string) error {
+	s, err := c.CS.CoreV1().Secrets(ns).Get(ctx, s3ConfigSecret, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return nil
 	}
-	var missing []string
-	for _, b := range buckets {
-		if !listed[b] {
-			missing = append(missing, b)
-		}
+	if err != nil {
+		return err
 	}
-	return missing
+	lns, attached := s.Annotations[localawsAnnotation]
+	if !attached {
+		return nil
+	}
+	return (&localAWS{Namespace: lns}).detach(ctx, w, c, ns)
+}
+
+// forwardToPod opens a port forward to a ready pod matching selector in ns,
+// and returns its URL on this machine, good until stop is called.
+func forwardToPod(ctx context.Context, c *kube.Client, ns, selector string, port int) (string, func(), error) {
+	pods, err := c.CS.CoreV1().Pods(ns).List(ctx, metav1.ListOptions{LabelSelector: selector})
+	if err != nil {
+		return "", nil, err
+	}
+	i := slices.IndexFunc(pods.Items, podReady)
+	if i < 0 {
+		return "", nil, fmt.Errorf("no ready pod in namespace %s matches %s", ns, selector)
+	}
+	local, stop, err := c.Forward(ctx, ns, pods.Items[i].Name, port)
+	if err != nil {
+		return "", nil, err
+	}
+	return fmt.Sprintf("http://127.0.0.1:%d", local), stop, nil
 }
 
 // S3Access is admin access to a services instance's S3 stand-in.
@@ -227,24 +264,11 @@ func InstanceS3(ctx context.Context, c *kube.Client, ns string) (*S3Access, erro
 	return &S3Access{Admin: admin, Namespace: ns, Region: region, Port: port}, nil
 }
 
-// Forward opens a port forward to the stand-in and returns its URL on this
-// machine, good until stop is called.
+// Forward opens a port forward to the stand-in (the gateway, or its forward
+// to the localaws add-on's) and returns its URL on this machine, good until
+// stop is called. s3sync talks to S3 through it.
 func (s *S3Access) Forward(ctx context.Context, c *kube.Client) (endpoint string, stop func(), err error) {
-	pods, err := c.CS.CoreV1().
-		Pods(s.Namespace).
-		List(ctx, metav1.ListOptions{LabelSelector: servicesSelector(componentS3)})
-	if err != nil {
-		return "", nil, err
-	}
-	i := slices.IndexFunc(pods.Items, podReady)
-	if i < 0 {
-		return "", nil, fmt.Errorf("the S3 stand-in in namespace %s has no ready pod", s.Namespace)
-	}
-	local, stop, err := c.Forward(ctx, s.Namespace, pods.Items[i].Name, s3InternalPort)
-	if err != nil {
-		return "", nil, err
-	}
-	return fmt.Sprintf("http://127.0.0.1:%d", local), stop, nil
+	return forwardToPod(ctx, c, s.Namespace, servicesSelector(componentS3), s3InternalPort)
 }
 
 // podReady reports whether a pod is ready and not on its way out.

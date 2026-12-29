@@ -275,6 +275,11 @@ func UninstallServices(ctx context.Context, w io.Writer, c *kube.Client, ns stri
 	if err != nil {
 		return err
 	}
+	// Before its objects go: the s3-config Secret names the localaws
+	// add-on whose S3 holds this instance's identities.
+	if derr := detachS3(ctx, w, c, ns); derr != nil {
+		return derr
+	}
 	if derr := deleteOwned(ctx, w, c, ns); derr != nil {
 		return derr
 	}

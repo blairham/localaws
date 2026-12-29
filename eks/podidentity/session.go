@@ -23,32 +23,35 @@ import (
 // pod the agent TokenReviews gets its own temporary key, secret and session
 // token, an expiration, and the role session eks-<cluster>-<pod>-<uuid>.
 //
-// Nothing is registered anywhere. The session token is SeaweedFS's stateless
-// STS session (weed/iam/sts, 4.57): an HS256 JWT signed with the cluster's
-// session key, from whose session id the access key and secret are derived.
-// So every verifier given the key checks a credential on its own, from its
-// first request: the S3 stand-in (SeaweedFS's own STS verification, with
-// -s3.iam.config) and localiam (the STS stand-in and RDS IAM, with
-// -session-key-file). No verifier can be asked before it has learned a key,
-// and a restarted one has forgotten nothing.
+// Nothing is registered anywhere. The session token is a stateless STS
+// session in the format SeaweedFS's STS (weed/iam/sts, 4.57) defined, which
+// kind-aws's S3 stand-in used to verify: an HS256 JWT signed with the
+// cluster's session key, from whose session id the access key and secret
+// are derived. So every verifier given the key checks a credential on its
+// own, from its first request: the S3 stand-in (localcloud-aws's gateway,
+// whose -auth-config sessions verify through localiam's verify package) and
+// localiam itself (the STS stand-in and RDS IAM, with -session-key-file). No
+// verifier can be asked before it has learned a key, and a restarted one has
+// forgotten nothing.
 //
 //	access key  "ASIA" + hex(sha256("access-key:" + sid))[:16]
 //	secret      base64(HMAC-SHA256(key, "secret-key:" + sid))
 //
 // The secret is never in the token. These formulas are SeaweedFS's, measured
 // against its 4.57 image on kind-aws#63, and localiam pins the same against a
-// session SeaweedFS minted.
+// session SeaweedFS minted: never change them here alone, or every session a
+// pod holds stops verifying.
 
 // SessionIssuer is the iss every session token names, and the issuer the
 // verifiers are configured with.
 const SessionIssuer = "kind-aws"
 
-// sessionKeyBytes is the session key's length: SeaweedFS and localiam
-// refuse a shorter one.
+// sessionKeyBytes is the session key's length: localiam (and so the S3
+// stand-in) refuses a shorter one.
 const sessionKeyBytes = 32
 
-// NewSessionKey is a fresh session key, base64 as SeaweedFS's IAM config and
-// localiam's -session-key-file hold it.
+// NewSessionKey is a fresh session key, base64 as the S3 stand-in's auth
+// config and localiam's -session-key-file hold it.
 func NewSessionKey() string {
 	b := make([]byte, sessionKeyBytes)
 	if _, err := rand.Read(b); err != nil {
@@ -57,12 +60,13 @@ func NewSessionKey() string {
 	return base64.StdEncoding.EncodeToString(b)
 }
 
-// BasePolicy is the one policy in SeaweedFS's IAM config, which every session
-// names in its pol claim: every S3 action on every bucket. What a session may
-// actually do is its session policy (spol), the association's grants, which
-// SeaweedFS requires to allow as well, as STS does with a session policy
-// passed to AssumeRole. Nothing per association is configured in SeaweedFS, so
-// creating or deleting one changes nothing there (kind-aws#61). Every session
+// BasePolicy is the one session policy in the S3 stand-in's auth config,
+// which every session names in its pol claim: every S3 action on every
+// bucket. What a session may actually do is its session policy (spol), the
+// association's grants, which the stand-in requires to allow as well, as STS
+// does with a session policy passed to AssumeRole. Nothing per association is
+// configured in the stand-in, so creating or deleting one changes nothing
+// there (kind-aws#61). Every session
 // carries a session policy: one without would be granted all of BasePolicy.
 const BasePolicy = "kind-aws-pod-identity"
 
@@ -135,8 +139,8 @@ func sessionCredentials(key []byte, sid string) (accessKeyID, secret string) {
 	return "ASIA" + hex.EncodeToString(sum[:8]), base64.StdEncoding.EncodeToString(mac.Sum(nil))
 }
 
-// sessionClaims are the token's claims: SeaweedFS's (role, principal, pol and
-// spol are what it authorizes with), plus svc, localiam's service for the
+// sessionClaims are the token's claims: SeaweedFS's format's (role,
+// principal, pol and spol are what a verifier authorizes with), plus svc, localiam's service for the
 // association (its RDS spec's name).
 //
 //nolint:govet // fieldalignment: the field order is the claims' JSON order in a session token

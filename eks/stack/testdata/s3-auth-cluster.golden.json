@@ -1,0 +1,31 @@
+{
+  "identities": [
+    {
+      "name": "kind-aws-admin",
+      "accessKeyId": "KINDAWSADMINtest",
+      "secretAccessKey": "adminsecret",
+      "admin": true
+    }
+  ],
+  "sessions": {
+    "issuer": "kind-aws",
+    "key": "YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE=",
+    "policies": {
+      "kind-aws-pod-identity": {
+        "Version": "2012-10-17",
+        "Statement": [
+          {
+            "Effect": "Allow",
+            "Action": [
+              "s3:*"
+            ],
+            "Resource": [
+              "arn:aws:s3:::*",
+              "arn:aws:s3:::*/*"
+            ]
+          }
+        ]
+      }
+    }
+  }
+}
