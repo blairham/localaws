@@ -11,7 +11,9 @@ Guidance for AI coding agents working in this repository. `CLAUDE.md` imports th
 - The pack implements `github.com/localcloud-io/localcloud/pack`'s contract and must pass its conformance suite. The contract is v0 until a second pack passes it: a change it needs is a localcloud change first.
 - Coverage grows by hand-writing services in priority order (decided 2026-12-25), not by generating them from the Smithy models. The kind-aws `addons/awsapi` gateway (RDS, ElastiCache, MSK control planes over real engines) is to be folded in here.
 - Changing the services an installation runs is the gateway's runtime selection (`POST /_localaws/services`), never a pod roll or a new container: only a new image (or, on Docker, a new port or endpoint) replaces the gateway. `TestKubeDoesNotRollThePodForAChangeOfServices` and `TestDockerKeepsTheContainerForAChangeOfServices` hold it.
-- Account `000000000000`; the region is the one a request is signed for (default `us-east-1`); credentials are never checked.
+- Account `000000000000`; the region is the one a request is signed for (default `us-east-1`); credentials are never checked, except by S3 with `-auth sigv4` (opt-in). S3 keeps its state on disk with `-data-dir`; everything else is in memory.
+- S3 must stay at parity with the SeaweedFS kind-aws runs: `internal/s3/parity` is the suite, and CI's `S3 parity` job runs it against the built gateway and SeaweedFS at kind-aws's pinned image (`internal/s3/parity/run.sh`). A new S3 behavior gets a parity case; a case SeaweedFS itself fails is skipped on the oracle alone, with the reason.
+- SigV4 verification and IAM policy evaluation are never written here: they come from localiam's `verify` and `policy` packages, behind `s3.Authenticator` (`internal/s3/auth_localiam.go` is the one file that wires them).
 
 ## Quick reference
 
@@ -36,14 +38,15 @@ root one.
 ## Layout
 
 ```
-cmd/gateway/          the server's main: -listen, -services, -log-format, -quiet, -engines none|docker|kube, -docker-socket, -engines-owner, the kube driver's -engines-namespace, -engines-state-namespace, -engines-host-ports, -engines-node-ports, -engines-host-address; kube.go adapts eks/engines to internal/engines; what the image runs
+cmd/gateway/          the server's main: -listen, -services, -log-format, -quiet, -data-dir, -auth, -auth-config, -engines none|docker|kube, -docker-socket, -engines-owner, the kube driver's -engines-namespace, -engines-state-namespace, -engines-host-ports, -engines-node-ports, -engines-host-address; kube.go adapts eks/engines to internal/engines; what the image runs
 cmd/pack/             the AWS pack's plugin main (ghcr.io/localcloud-io/cloud/aws/pack, family cloud-pack-aws)
 awspack/              the pack: Info/Install/Status/Access/Reset/Uninstall; kube.go (namespace localcloud-aws, Deployment and NodePort Service, the API server's service proxy), kubeengines.go (engines=true on Kubernetes: the engines' namespace, the gateway's ServiceAccount and Roles, cert-manager), docker.go (the Docker Engine API, container localcloud-aws on 127.0.0.1)
 internal/gateway/     the edge router; sdk_test.go drives every service with the real AWS SDK for Go
 internal/console/     serves the embedded web console at / to browsers (IsPageLoad), assets under /_localaws/ui/; a placeholder when unbuilt
 web/                  the console: React + Cloudscape + AWS SDK v3, calling the real APIs on the same origin
 internal/awsproto/    shared wire formats: JSON and query/XML protocols and errors, aws-chunked bodies, IDs, ARNs
-internal/s3/          REST-XML
+internal/s3/          REST-XML; store.go (in memory, or on disk with -data-dir), body.go (aws-chunked, checksums), auth.go (the Authenticator interface, IAM actions per request), authconfig.go (-auth-config), listing.go, multipart.go
+internal/s3/parity/   the S3 parity suite (real SDK, in process or against S3_PARITY_ENDPOINT); run.sh drives CI's targets
 internal/sqs/         JSON protocol (what current SDKs speak; the old query protocol is not served)
 internal/sns/         query protocol; delivers to sqs in-process and to http(s) endpoints
 internal/events/      JSON (AWSEvents); EventBridge: buses, rules, targets; delivers to sqs and sns in-process through the gateway's deliverEvent
@@ -175,6 +178,8 @@ Services run only when enabled (the gateway's `-services` or `LOCALAWS_SERVICES`
   `Engines (docker)` runs the gateway with `-engines docker` on the runner's daemon and drives RDS Postgres,
   ElastiCache Valkey and a three-broker MSK cluster with the real SDK (`internal/engines/docker/e2e_test.go`); it
   fails unless all three cases ran and nothing with its owner label is left.
+  `S3 parity` runs `internal/s3/parity/run.sh` against the gateway built from the tree and against SeaweedFS,
+  and fails unless cases (the restart case among them) passed against each.
 - `publish-plugin.yml` publishes `cmd/pack` at each `vX.Y.Z` release as the registry plugin
   `localcloud-io/cloud/aws/pack`, signed keylessly as that workflow at the tag, then asks
   localcloud-io/localcloud to rebuild its plugin index (`plugin-released`).

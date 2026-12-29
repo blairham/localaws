@@ -7,6 +7,7 @@ there is no docker (the release archives carry it, and `make build` gives `dist/
 
 ```
 gateway [-listen :4566] [-services s3,sqs] [-log-format text|json] [-quiet]
+        [-data-dir DIR] [-auth sigv4 -auth-config FILE]
         [-engines none|docker|kube] [-docker-socket /var/run/docker.sock] [-engines-owner name]
         [-engines-namespace localcloud-aws-engines] [-engines-state-namespace localcloud-aws]
         [-engines-host-ports 4510-4559] [-engines-node-ports 30510-30559] [-engines-host-address 127.0.0.1]
@@ -21,6 +22,9 @@ gateway version
 | `-services` | every service | comma-separated services to run |
 | `-log-format` | `text` | the request log's format: `text` or `json` |
 | `-quiet` | | log only errors |
+| `-data-dir` | in memory | a directory S3 keeps its buckets, objects, versions, uploads and bucket configuration in, so they survive a restart; a reset (or disabling S3) empties it |
+| `-auth` | off | `sigv4`: S3 serves only requests signed by an identity in `-auth-config`, and only what its policy allows; off serves every request, signed or not |
+| `-auth-config` | | the JSON file of identities, policies and session key `-auth sigv4` checks against (below) |
 | `-engines` | `none` | where RDS, ElastiCache and MSK run their engines: `none` (creates are refused, saying so), `docker`, or `kube` (the gateway's own cluster, from its pod) |
 | `-docker-socket` | `/var/run/docker.sock` | the Docker daemon's unix socket, for `-engines docker` |
 | `-engines-owner` | the host name | the owner label on this gateway's engine containers; two gateways on one daemon need different owners |
@@ -38,6 +42,8 @@ A leading `serve` is accepted and ignored, for scripts written for the old `loca
 | --- | --- |
 | `LOCALAWS_LISTEN` | the address to listen on, when `-listen` is not given |
 | `LOCALAWS_SERVICES` | the services to run, when `-services` is not given |
+| `LOCALAWS_DATA_DIR` | `-data-dir`, when it is not given |
+| `LOCALAWS_AUTH`, `LOCALAWS_AUTH_CONFIG` | `-auth` and `-auth-config`, when they are not given |
 | `LOCALAWS_ENGINES` | the engine driver, when `-engines` is not given |
 | `LOCALAWS_DOCKER_SOCKET` | the Docker socket, when `-docker-socket` is not given |
 | `LOCALAWS_ENGINES_OWNER` | the engines' owner label, when `-engines-owner` is not given |
@@ -78,6 +84,45 @@ a NodePort, which the host reaches on the matching port of the host pool, named 
 served (Postgres, ElastiCache transit encryption, MSK `TLS` and `TLS_PLAINTEXT`), from cert-manager. The AWS pack
 gives the gateway the identity it needs ([the pack](pack.md#engines-on-kubernetes)); [the driver's
 reference](../eks/engines.md) has the details.
+
+## S3 on disk
+
+With `-data-dir`, every S3 write is on disk before it is answered: object bytes as files named by random ids,
+metadata as JSON records named by the SHA-256 of the key, each written to a temporary file and renamed into
+place, so a crash leaves the old record or the new one. No part of a key or a request ever becomes a path.
+
+## S3 authentication
+
+`-auth sigv4` checks every S3 request's SigV4 signature, in its `Authorization` header or presigned in its query
+(static keys and session tokens, `UNSIGNED-PAYLOAD`, aws-chunked bodies with chunk signatures or checksum
+trailers), then the IAM action the request is against the caller's policy. Unsigned requests are refused.
+Signatures and policies are checked by [localiam](https://github.com/blairham/localiam)'s `verify` and `policy`
+packages, the same code every localcloud service verifies with.
+
+```json
+{
+  "identities": [
+    {"name": "admin", "accessKeyId": "AKIA...", "secretAccessKey": "...", "admin": true},
+    {"name": "app", "accessKeyId": "AKIA...", "secretAccessKey": "...", "read": ["assets"], "write": ["uploads"]},
+    {"name": "custom", "accessKeyId": "AKIA...", "secretAccessKey": "...",
+     "policy": {"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Action": "s3:GetObject", "Resource": "arn:aws:s3:::assets/*"}]}}
+  ],
+  "sessions": {
+    "issuer": "kind-aws",
+    "key": "<base64, at least 32 bytes>",
+    "policies": {"kind-aws-pod-identity": {"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Action": "s3:*", "Resource": "*"}]}}
+  }
+}
+```
+
+An identity's `read` buckets let it get and list them; `write` buckets also put and delete (including multipart
+uploads); `admin` allows everything; `policy` is an IAM policy document. `sessions` verifies stateless Pod
+Identity session tokens: HS256 JWTs signed with `key` naming `issuer`, whose access key and secret derive from
+their session id. A session may do what both the policies its `pol` claim names (from `policies`; any other
+name allows nothing) and its session policy (`spol`) allow.
+
+The [S3 parity suite](../../internal/s3/parity) proves S3 against SeaweedFS, case by case; CI's `S3 parity` job
+runs it against both.
 
 ## HTTP endpoints
 
