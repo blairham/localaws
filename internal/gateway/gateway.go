@@ -25,6 +25,7 @@ import (
 	"github.com/localcloud-io/localcloud-aws/internal/console"
 	"github.com/localcloud-io/localcloud-aws/internal/dynamodb"
 	"github.com/localcloud-io/localcloud-aws/internal/ec2"
+	"github.com/localcloud-io/localcloud-aws/internal/elasticache"
 	"github.com/localcloud-io/localcloud-aws/internal/engines"
 	"github.com/localcloud-io/localcloud-aws/internal/events"
 	"github.com/localcloud-io/localcloud-aws/internal/iam"
@@ -45,6 +46,7 @@ import (
 const (
 	svcDynamoDB       = "dynamodb"
 	svcEC2            = "ec2"
+	svcElastiCache    = "elasticache"
 	svcEvents         = "events"
 	svcIAM            = "iam"
 	svcKinesis        = "kinesis"
@@ -64,6 +66,7 @@ const (
 var Services = []string{
 	svcDynamoDB,
 	svcEC2,
+	svcElastiCache,
 	svcEvents,
 	svcIAM,
 	svcKinesis,
@@ -183,6 +186,9 @@ func (g *Gateway) build(name string) http.Handler {
 		return dynamodb.New()
 	case svcEC2:
 		return ec2.New()
+	case svcElastiCache:
+		// Engines start on create, never here; Close deletes them.
+		return elasticache.New(g.engines)
 	case svcEvents:
 		return events.New(g.deliverEvent)
 	case svcIAM:

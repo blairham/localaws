@@ -57,6 +57,7 @@ const (
 var descriptions = map[string]string{
 	"dynamodb":       "DynamoDB tables, items, queries and transactions",
 	"ec2":            "EC2 networking: VPCs, subnets, security groups, routing",
+	"elasticache":    "ElastiCache Valkey and Redis OSS caches (engines need a driver)",
 	"events":         "EventBridge buses, rules and targets",
 	"iam":            "IAM users, roles, groups and policies (stored, not enforced)",
 	"kinesis":        "Kinesis Data Streams",
