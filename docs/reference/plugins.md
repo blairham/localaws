@@ -91,7 +91,8 @@ stand-ins, as a namespaced instance) in one.
   `KIND_AWS_`: per RDS instance `KIND_AWS_RDS_<NAME>_ENDPOINT` and `_PORT`, ElastiCache endpoints, MSK
   bootstrap brokers, `KIND_AWS_S3_ENDPOINT` and `KIND_AWS_S3_<BUCKET>_NAME`, and a service per data service with its
   capability. With no data services there are none.
-- S3 is the eks module's SeaweedFS stand-in. Using the gateway's S3 instead, when both are installed, is planned.
+- S3 is this repository's gateway ([the stand-ins](../eks/stand-ins.md)). With the localaws add-on on the same
+  cluster, eks forwards its `s3` Service to localaws's gateway and merges its auth into it: one S3 per cluster.
 
 ## `kind-aws`: the provider
 
