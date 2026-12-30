@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0](https://github.com/localcloud-io/localcloud-aws/compare/v0.2.0...v0.3.0) (2026-12-30)
+
+
+### Added
+
+* **provider:** the kind-aws provider installs cert-manager on clusters it makes ([#90](https://github.com/localcloud-io/localcloud-aws/issues/90)) ([c20bb36](https://github.com/localcloud-io/localcloud-aws/commit/c20bb367224e6f938c5fadd47d0e86247b96e227)), closes [#89](https://github.com/localcloud-io/localcloud-aws/issues/89)
+
 ## [0.2.0](https://github.com/localcloud-io/localcloud-aws/compare/v0.1.0...v0.2.0) (2026-12-30)
 
 
