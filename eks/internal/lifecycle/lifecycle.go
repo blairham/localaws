@@ -58,6 +58,13 @@ func DefaultImage(version string) string {
 	return ReleaseImage + ":" + v
 }
 
+// InstallOptions are Install's choices beyond the file.
+type InstallOptions struct {
+	// CertManager installs cert-manager whatever the file asks for
+	// (stack.Options.CertManager): a cluster the kind-aws provider made.
+	CertManager bool
+}
+
 // Install loads image into the nodes, starts the load balancer controller,
 // applies the add-ons f asks for and points the nodes' registry mirrors at
 // the ECR stand-in. cl's cluster must exist, with its kubeconfig written.
@@ -67,6 +74,7 @@ func Install(
 	f *config.File,
 	cl *cluster.Cluster,
 	image string,
+	o InstallOptions,
 ) (*kube.Client, error) {
 	if err := f.ValidateSecrets(); err != nil {
 		return nil, err
@@ -92,7 +100,13 @@ func Install(
 	if err := startLBController(ctx, w, f, cl, image, id); err != nil {
 		return nil, err
 	}
-	if err := stack.Install(ctx, w, kc, f, stack.Options{Image: image, ImageID: id}); err != nil {
+	if err := stack.Install(
+		ctx,
+		w,
+		kc,
+		f,
+		stack.Options{Image: image, ImageID: id, CertManager: o.CertManager},
+	); err != nil {
 		return nil, err
 	}
 	if err := mirrorRegistries(ctx, w, f, cl, kc); err != nil {

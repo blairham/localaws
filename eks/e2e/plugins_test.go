@@ -58,7 +58,11 @@ const (
 	// projectB is the namespace of a second project on the cluster, whose
 	// eks add-on has servicesOnly (backend shared).
 	projectB = "shop-b"
-	region   = "us-east-1"
+	// providerProject is the namespace of a project on the kind-aws
+	// provider's cluster, whose eks add-on has servicesOnly (backend
+	// kind-aws).
+	providerProject = "shop-p"
+	region          = "us-east-1"
 	// The engines' host port pool and the NodePorts it maps to, one for
 	// one (eks/engines' defaults), and the gateway's 4566.
 	poolSize, firstHostPort, firstNodePort = 50, 4510, 30510
@@ -155,6 +159,22 @@ backends:
       provider: kind-aws
       options:
         image: ` + image + `
+        clusterOnly: true
+    addons:
+      - name: eks
+        options:
+          image: ` + image + `
+          namespace: ` + providerProject + `
+          servicesOnly: true
+          config: |
+            name: ` + scratchKindAWS + `
+            rds:
+              - endpoint: orders-db.c3d4e5.us-east-1.rds.amazonaws.com
+                engine: postgres
+                version: "17"
+                dbName: orders
+                masterUsername: app
+                masterPassword: e2e-orders-p-pass
 `
 }
 
@@ -190,7 +210,9 @@ func choice(t *testing.T, r *backends.Resolved, name string) runtime.AddonChoice
 // bucket a pod reaches), gives a second project the eks add-on with
 // servicesOnly (testServicesOnly), uninstalls both to nothing of theirs and deletes
 // the cluster; then makes a second scratch cluster with provider: kind-aws
-// through its plugin and deletes it.
+// through its plugin, with clusterOnly as kind-compose passes it, finds
+// kind-aws's cert-manager ready on it, installs the eks add-on with
+// servicesOnly and an RDS for PostgreSQL to Ready, and deletes it.
 func TestPluginsOnKind(t *testing.T) {
 	e := setup(t)
 	dir := os.Getenv(pluginsDirEnv)
@@ -1016,6 +1038,14 @@ func testKindAWSProvider(ctx context.Context, t *testing.T, rt *runtime.Runtime,
 		t.Errorf("kind-aws's add-ons are not ready within 5m (%v)", err)
 	}
 
+	// The backend has clusterOnly, as kind-compose passes it, and no ALB:
+	// nothing in the cluster's file needs the CA, and the provider installs
+	// cert-manager anyway, so servicesOnly finds it.
+	cmReady := t.Run("cert-manager-ready", func(t *testing.T) { certManagerReadyAndKindAWSs(ctx, t, cs) })
+	if cmReady {
+		t.Run("services-only-rds-postgres", func(t *testing.T) { testProviderServicesOnly(ctx, t, rt, r) })
+	}
+
 	err = env.Down(ctx, runtime.Down{Delete: true})
 	deleted = true
 	if err != nil {
@@ -1031,6 +1061,75 @@ func testKindAWSProvider(ctx context.Context, t *testing.T, rt *runtime.Runtime,
 	}
 	if _, err = prov.Lookup(ctx, kpcluster.Ref{Name: scratchKindAWS}); !errors.Is(err, kpcluster.ErrNotFound) {
 		t.Errorf("Lookup after Delete: %v, want ErrNotFound", err)
+	}
+}
+
+// certManagerReadyAndKindAWSs waits for cert-manager's three Deployments to
+// be ready, and checks they were applied with kind-aws's field manager: what
+// lets kind-aws's uninstall remove them, and nothing else's.
+func certManagerReadyAndKindAWSs(ctx context.Context, t *testing.T, cs kubernetes.Interface) {
+	t.Helper()
+	names := []string{"cert-manager", "cert-manager-webhook", "cert-manager-cainjector"}
+	eventually(t, 5*time.Minute, "cert-manager ready", func() (bool, error) {
+		for _, n := range names {
+			d, err := cs.AppsV1().Deployments("cert-manager").Get(ctx, n, metav1.GetOptions{})
+			if err != nil {
+				return false, err
+			}
+			if d.Status.ReadyReplicas == 0 {
+				return false, fmt.Errorf("deployment cert-manager/%s: no ready replicas", n)
+			}
+		}
+		return true, nil
+	})
+	for _, n := range names {
+		d, err := cs.AppsV1().Deployments("cert-manager").Get(ctx, n, metav1.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		applied := slices.ContainsFunc(d.ManagedFields, func(m metav1.ManagedFieldsEntry) bool {
+			return m.Manager == "kind-aws" && m.Operation == metav1.ManagedFieldsOperationApply
+		})
+		if !applied {
+			t.Errorf("deployment cert-manager/%s was not applied by kind-aws's field manager", n)
+		}
+	}
+}
+
+// testProviderServicesOnly installs the backend's eks add-on, servicesOnly
+// with an RDS for PostgreSQL (which serves TLS, from a CA cert-manager
+// issues), on the provider's cluster: it is not refused, and reaches Ready.
+func testProviderServicesOnly(ctx context.Context, t *testing.T, rt *runtime.Runtime, r *backends.Resolved) {
+	t.Helper()
+	eks := choice(t, r, "eks")
+	env, err := rt.Up(ctx, runtime.Backend{Resolved: r, Name: scratchKindAWS, Addons: []runtime.AddonChoice{eks}})
+	if err != nil {
+		t.Fatalf("Up with eks (servicesOnly, RDS for PostgreSQL): %v", err)
+	}
+	defer func() { _ = env.Close() }() //nolint:errcheck // the cluster is deleted after
+	if env.Info.Created {
+		t.Errorf("info %+v: the second Up created the cluster again", env.Info)
+	}
+	if st := env.Addons["eks"]; !slices.Equal(env.Installed, []string{"eks"}) || st == nil || !st.Installed {
+		t.Fatalf("installed %v, status %+v; want eks installed", env.Installed, st)
+	}
+	a, err := rt.Addon(ctx, "eks")
+	if err != nil {
+		t.Fatal(err)
+	}
+	opened, err := a.Open(ctx, eks.Value, rt.Settings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, 8*time.Minute, "the servicesOnly eks add-on ready", func() (bool, error) {
+		st, serr := opened.Status(ctx, env.Session)
+		if serr != nil {
+			return false, serr
+		}
+		return st.Ready, fmt.Errorf("status %+v", st)
+	})
+	if out := env.Outputs["eks"]; out == nil {
+		t.Error("the servicesOnly eks add-on has no outputs")
 	}
 }
 

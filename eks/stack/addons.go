@@ -46,6 +46,12 @@ type Options struct {
 	// load balancer publishes the ALB stand-in's Service (no class), and the
 	// Ingresses' status is the address it gives that Service.
 	ClusterLoadBalancer bool
+	// CertManager installs cert-manager even when nothing in the file needs
+	// the kind-aws CA: the kind-aws provider's own clusters, so a data
+	// services instance that installs nothing cluster-wide (the eks add-on's
+	// servicesOnly) finds it there. Without an ALB or a data service that
+	// serves TLS, only cert-manager is applied, not the CA's issuers.
+	CertManager bool
 }
 
 // Install applies every add-on f asks for and waits for them to be ready.
@@ -86,7 +92,7 @@ func installServices(ctx context.Context, w io.Writer, c *kube.Client, f *config
 	}
 	// Before the associations, which apply RDS: an instance with IAM
 	// database authentication serves a certificate from its CA.
-	if err := certManager(ctx, w, c, f); err != nil {
+	if err := certManager(ctx, w, c, f, o); err != nil {
 		return err
 	}
 	if _, err := applyAssociations(ctx, w, c, f, runtime, o); err != nil {

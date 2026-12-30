@@ -54,9 +54,13 @@ const (
 // certManager installs cert-manager and the kind-aws CA, for the ACM stand-in
 // (the ALB router asks it for the certificates its HTTPS listeners serve) and
 // for ElastiCache's and MSK's transit encryption. It comes only with one of
-// those.
-func certManager(ctx context.Context, w io.Writer, c *kube.Client, f *config.File) error {
+// those, or with o.CertManager (the kind-aws provider's clusters), which
+// installs cert-manager alone.
+func certManager(ctx context.Context, w io.Writer, c *kube.Client, f *config.File, o Options) error {
 	if !f.NeedsCA() {
+		if o.CertManager {
+			return certManagerAlone(ctx, w, c)
+		}
 		return nil
 	}
 	install, err := shouldInstallCertManager(ctx, c)
@@ -69,6 +73,37 @@ func certManager(ctx context.Context, w io.Writer, c *kube.Client, f *config.Fil
 		return err
 	}
 	return applyIssuers(ctx, w, c, caObjects(f))
+}
+
+// certManagerAlone installs kind-aws's cert-manager, without the CA, when
+// the cluster serves no cert-manager API or the controller it runs is
+// kind-aws's (so a new release's is applied). Another cert-manager is used
+// as it is: an instance's CA is namespaced, so where that one keeps
+// ClusterIssuer Secrets does not matter.
+func certManagerAlone(ctx context.Context, w io.Writer, c *kube.Client) error {
+	install, err := shouldInstallCertManagerAlone(ctx, c)
+	if err != nil {
+		return err
+	}
+	if !install {
+		output.Progress(w, "  using the cluster's cert-manager")
+		return nil
+	}
+	return installCertManager(ctx, w, c)
+}
+
+// shouldInstallCertManagerAlone reports whether certManagerAlone applies
+// kind-aws's cert-manager: when the cluster serves no cert-manager API, or
+// the controller it runs is kind-aws's.
+func shouldInstallCertManagerAlone(ctx context.Context, c *kube.Client) (bool, error) {
+	served, err := hasCertManager(c)
+	switch {
+	case err != nil:
+		return false, err
+	case !served:
+		return true, nil
+	}
+	return certManagerIsKindAWSs(ctx, c)
 }
 
 // installCertManager applies the embedded cert-manager release and waits for

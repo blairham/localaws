@@ -88,7 +88,8 @@ can reach the Service, unsigned, as they do on every localcloud-aws gateway.
 ## The ACM stand-in
 
 HTTPS listeners (`{"HTTPS": 443}` in `listen-ports`, or 443 alone when `certificate-arn` is set and `listen-ports` is
-not) serve a certificate issued by cert-manager (installed with `loadBalancer.alb`, pinned) from the cluster's own CA,
+not) serve a certificate issued by cert-manager (installed with `loadBalancer.alb`, pinned; the `kind-aws` provider
+installs it on every cluster it makes, [the plugins](../reference/plugins.md#kind-aws-the-provider)) from the cluster's own CA,
 `kind-aws <name> CA`. The ARN's value is not read: the certificate is for the Ingress's hosts (`spec.tls` and its
 rules), or for `localhost` and the address when it names none. An HTTPS listener with neither an ARN nor a host is
 skipped, as ACM's discovery would find nothing. A listener offers every certificate of the Ingresses on it and

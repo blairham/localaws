@@ -16,6 +16,12 @@
 // makes a runtime association, as `kind-aws pod-identity create` does, so
 // the grant contract behaves as it will on EKS. The webhook fails closed.
 //
+// A cluster the provider makes always gets cert-manager (applied with
+// kind-aws's field manager, so only kind-aws's uninstall removes it), whatever
+// the file asks for and with [Options.ClusterOnly]: the eks add-on's
+// servicesOnly installs nothing cluster-wide and needs cert-manager for a data
+// service that serves TLS. A cluster it adopts gets none.
+//
 // Ownership is a record under [cluster.Settings.StateDir], written before a
 // cluster is created, so a creation that fails halfway still leaves a cluster
 // Delete can remove; an owned cluster whose add-ons never finished installing
@@ -52,6 +58,7 @@ import (
 	"github.com/blairham/cluster-providers/cluster"
 
 	"github.com/localcloud-io/localcloud-aws/eks/config"
+	"github.com/localcloud-io/localcloud-aws/eks/internal/lifecycle"
 )
 
 // Name returns the provider's registered name: "kind-aws".
@@ -75,6 +82,7 @@ type Options struct {
 	// msk and s3 sections and the podIdentity grants on them) out of the
 	// cluster's own instance, for a caller that installs them into its own
 	// namespace with the addons module's Services, as kind-compose does.
+	// cert-manager, which those services need for TLS, is installed anyway.
 	ClusterOnly bool `yaml:"clusterOnly" long:"cluster-only" description:"leave the data services out of the cluster's own instance"`
 	// Mounts are host directories mounted on every node at the same path,
 	// fixed when the cluster is made. The Config's mountHome: adds the home
@@ -211,6 +219,41 @@ func (p *provider) mark(name string) error {
 	return nil
 }
 
+// createdFile records that this provider made the cluster, rather than
+// adopting it: only such a cluster gets cert-manager whatever its config.
+func (p *provider) createdFile(name string) string { return filepath.Join(p.dir(name), "created") }
+
+// markCreated records that the provider is making the cluster. Like the
+// ownership record, it comes before the cluster.
+func (p *provider) markCreated(name string) error {
+	if err := os.WriteFile(p.createdFile(name), nil, 0o600); err != nil {
+		return fmt.Errorf("kind-aws: recording the creation of %q: %w", name, err)
+	}
+	return nil
+}
+
+// created reports whether the provider made the cluster. A cluster it
+// adopted, or one a release before the record made, says no.
+func (p *provider) created(name string) (bool, error) {
+	_, err := os.Stat(p.createdFile(name))
+	switch {
+	case err == nil:
+		return true, nil
+	case errors.Is(err, os.ErrNotExist):
+		return false, nil
+	default:
+		return false, fmt.Errorf("kind-aws: reading the creation record of %q: %w", name, err)
+	}
+}
+
+// installOptions are the install's options for a cluster: cert-manager on
+// one the provider made, whatever its config (an ALB or not, ClusterOnly or
+// not), so the eks add-on's servicesOnly finds it; nothing more on one it
+// adopted.
+func installOptions(created bool) lifecycle.InstallOptions {
+	return lifecycle.InstallOptions{CertManager: created}
+}
+
 func (p *provider) forget(name string) error {
 	if err := os.RemoveAll(p.dir(name)); err != nil {
 		return fmt.Errorf("kind-aws: removing the record of %q: %w", name, err)
@@ -296,8 +339,11 @@ func (p *provider) Ensure(ctx context.Context, req cluster.Request) (*cluster.In
 	if merr := p.mark(name); merr != nil {
 		return nil, merr
 	}
+	if merr := p.markCreated(name); merr != nil {
+		return nil, merr
+	}
 	if cerr := p.run(ctx, func(ctx context.Context) error {
-		return p.b.Create(ctx, f, p.kubeconfig(name), p.image)
+		return p.b.Create(ctx, f, p.kubeconfig(name), p.image, installOptions(true))
 	}); cerr != nil {
 		return nil, fmt.Errorf("kind-aws: creating %q: %w", name, cerr)
 	}
@@ -325,7 +371,8 @@ func (p *provider) run(ctx context.Context, work func(context.Context) error) er
 // claim returns a running cluster this caller owns, or adopts one it does
 // not when req.Adopt. An owned cluster whose add-ons never finished
 // installing (Ensure was interrupted) is installed now; an adopted one is
-// taken as it is.
+// taken as it is. An adopted cluster never gets cert-manager from the
+// provider: not when adopted, and not from a later Ensure's install.
 func (p *provider) claim(ctx context.Context, req cluster.Request, f *config.File) (*cluster.Info, error) {
 	name := req.Ref.Name
 	owner, err := p.owner(name)
@@ -339,6 +386,10 @@ func (p *provider) claim(ctx context.Context, req cluster.Request, f *config.Fil
 		if merr := p.mark(name); merr != nil {
 			return nil, merr
 		}
+		// Another owner's creation record is not this caller's.
+		if rerr := os.Remove(p.createdFile(name)); rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
+			return nil, fmt.Errorf("kind-aws: adopting %q: %w", name, rerr)
+		}
 		return p.Lookup(ctx, req.Ref)
 	}
 	c, err := p.connect(ctx, req.Ref)
@@ -348,10 +399,14 @@ func (p *provider) claim(ctx context.Context, req cluster.Request, f *config.Fil
 	if c.installed != nil {
 		return &c.info, nil
 	}
-	if err := p.run(ctx, func(ctx context.Context) error {
-		return p.b.Install(ctx, f, p.kubeconfig(name), p.image)
-	}); err != nil {
-		return nil, fmt.Errorf("kind-aws: installing %q: %w", name, err)
+	made, err := p.created(name)
+	if err != nil {
+		return nil, err
+	}
+	if ierr := p.run(ctx, func(ctx context.Context) error {
+		return p.b.Install(ctx, f, p.kubeconfig(name), p.image, installOptions(made))
+	}); ierr != nil {
+		return nil, fmt.Errorf("kind-aws: installing %q: %w", name, ierr)
 	}
 	return p.Lookup(ctx, req.Ref)
 }

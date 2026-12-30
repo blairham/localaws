@@ -315,8 +315,10 @@ func TestServicesOnlyRefusesWhatItWouldInstall(t *testing.T) {
 		certManager bool
 		dropCoreDNS bool
 	}{
-		"postgres without cert-manager": {cfg: servicesConfig, want: "cert-manager"},
-		"no CoreDNS":                    {cfg: mysqlConfig, certManager: true, dropCoreDNS: true, want: "CoreDNS"},
+		// The refusal says how: cert-manager's install docs.
+		"postgres without cert-manager": {cfg: servicesConfig, want: "install cert-manager on the cluster first, " +
+			stack.CertManagerInstallDocs},
+		"no CoreDNS": {cfg: mysqlConfig, certManager: true, dropCoreDNS: true, want: "CoreDNS"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
