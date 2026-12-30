@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"os"
 	"path"
 	"path/filepath"
@@ -267,6 +268,12 @@ func testLocalaws(
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Install waits for the gateway's health through the API server; the
+	// host's path (kind's port mapping, then the NodePort) can still reset a
+	// connection for a moment after, so wait for it here, never in a case.
+	eventually(t, time.Minute, "the gateway's health at 127.0.0.1:4566", func() (bool, error) {
+		return gatewayHealthy(ctx, "http://127.0.0.1:4566")
+	})
 	t.Run("s3", func(t *testing.T) {
 		c := s3.NewFromConfig(cfg, func(o *s3.Options) { o.UsePathStyle = true })
 		if _, err := c.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: aws.String("lca-e2e")}); err != nil {
@@ -403,6 +410,27 @@ func testEnginePostgres(ctx context.Context, t *testing.T, c *rds.Client, cs kub
 		_, err := c.DescribeDBInstances(ctx, &rds.DescribeDBInstancesInput{DBInstanceIdentifier: aws.String(id)})
 		return errorCode(err) == "DBInstanceNotFound", err
 	})
+}
+
+// gatewayHealthy is whether the gateway at base answers its health check
+// three times in a row, so one lucky connection is not taken for a settled
+// path.
+func gatewayHealthy(ctx context.Context, base string) (bool, error) {
+	for range 3 {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/_localaws/health", http.NoBody)
+		if err != nil {
+			return false, err
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			return false, err
+		}
+		_ = resp.Body.Close() //nolint:errcheck // only the status is read
+		if resp.StatusCode != http.StatusOK {
+			return false, fmt.Errorf("health: %s", resp.Status)
+		}
+	}
+	return true, nil
 }
 
 // postgresStartup asks for TLS, takes it when offered, sends a startup
