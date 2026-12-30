@@ -50,6 +50,7 @@ const (
 	s3AuthVolume   = "s3-auth"
 	s3AuthDir      = "/etc/localaws/s3-auth"
 	s3AuthKey      = "localaws.json"
+	s3AuthMerged   = "auth.json"
 	dataVolume     = "data"
 	dataDir        = "/var/lib/localaws"
 	dataClaim      = "gateway-data"
@@ -169,6 +170,10 @@ func (k *kube) objects(sp spec) (*corev1.Namespace, *appsv1.Deployment, *corev1.
 						Args: []string{
 							"-listen", ":" + strconv.Itoa(containerPort), "-log-format", "json",
 							"-data-dir", dataDir,
+							// Open until the eks module, sharing this S3,
+							// writes auth.json; from then on it verifies
+							// every request (one-way).
+							"-auth", "auto", "-auth-config", s3AuthDir + "/" + s3AuthMerged,
 						},
 						// The services it first starts with. Install changes
 						// them at runtime and leaves this alone, so a pod
@@ -360,7 +365,8 @@ func (k *kube) ensureClaim(ctx context.Context, size string) error {
 // volume mounted, and the gateway keeps its data there: a gateway installed
 // by an older pack has none of it, and gets it in one roll.
 func hasVolumes(pod *corev1.PodSpec) bool {
-	if len(pod.Containers) != 1 || !slices.Contains(pod.Containers[0].Args, "-data-dir") {
+	if len(pod.Containers) != 1 || !slices.Contains(pod.Containers[0].Args, "-data-dir") ||
+		!slices.Contains(pod.Containers[0].Args, "-auth-config") {
 		return false
 	}
 	mounted := map[string]string{}

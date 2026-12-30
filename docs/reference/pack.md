@@ -89,7 +89,10 @@ host port of its own. Uninstall deletes the namespace and waits until it is gone
 The namespace also holds the Secret `s3-auth`, the gateway's S3 auth config, mounted read-only as the directory
 `/etc/localaws/s3-auth` (optional, and whole, so an update reaches the running pod), and the pod has a data volume
 (an `emptyDir`, so S3's data outlives a container restart but not the pod) at `/var/lib/localaws`, the gateway's
-`-data-dir`, with `fsGroup` 65532. The pack writes only the Secret's `localaws.json`, the
+`-data-dir`, with `fsGroup` 65532. The pack's gateway has no `storage` option: its buckets go with its pod (the
+localaws add-on's `storage` keeps them on a claim). The gateway runs with `-auth auto -auth-config
+/etc/localaws/s3-auth/auth.json`: its S3 is open until `auth.json` appears, and verifies every request from then on
+(one way: a later missing file keeps it closed while the Secret holds `locked`). The pack writes only the Secret's `localaws.json`, the
 identity Access hands out (`test`/`test`, all of S3), and leaves every other key alone: the eks module, when it shares
 this gateway's S3, writes its own (`eks-<namespace>.json`, and `auth.json`, the merged config). A gateway installed by
 an older pack gets the Secret and the volumes in one roll at its next Install. The Deployment `gateway`, labeled

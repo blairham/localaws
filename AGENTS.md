@@ -196,7 +196,8 @@ Services run only when enabled (the gateway's `-services` or `LOCALAWS_SERVICES`
   and fails unless cases (the restart case among them) passed against each.
   `Plugin artifacts` builds every plugin for each platform and publishes it to a local layout with a throwaway key.
   `E2E (kind)` runs `make e2e-plugins`'s test (the three cluster-providers plugins on scratch kind clusters) and
-  `E2E (eks module)` the eks module's `TestClusterAddonOnPlainKind` and the provider's `TestConformance`; each fails
+  `E2E (eks module)` the eks module's `TestClusterAddonOnPlainKind`, `TestS3OnPlainKind` (eks alone, and eks with
+  localaws as one store) and the provider's `TestConformance`; each fails
   unless every case passed and no `scratch-lca-e2e` container is left.
 - `publish-plugin.yml` publishes, from one matrix at each `vX.Y.Z` release, `cmd/pack`
   (`localcloud-io/cloud/aws/pack`), `plugins/localaws` (`localcloud-io/cluster/addon/localaws`), `eks/plugins/eks`

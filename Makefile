@@ -66,8 +66,8 @@ test:
 
 # The eks module against real kind and k3s clusters, made and deleted: needs
 # docker, kind and make image-eks. They skip unless LOCALCLOUD_EKS_E2E=1.
-e2e-eks: image-eks
-	cd eks && LOCALCLOUD_EKS_E2E=1 go test -count=1 -v -timeout 60m ./e2e ./provider -run 'TestClusterAddon|TestConformance'
+e2e-eks: image image-eks
+	cd eks && LOCALCLOUD_EKS_E2E=1 go test -count=1 -v -timeout 90m ./e2e ./provider -run 'TestClusterAddon|TestS3OnPlainKind|TestConformance'
 
 # The three plugins end to end on scratch kind clusters (scratch-lca-e2e*),
 # made and deleted through cluster-providers' runtime: CI's E2E (kind) job.

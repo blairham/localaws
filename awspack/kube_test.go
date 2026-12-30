@@ -237,6 +237,10 @@ func TestKubeS3Auth(t *testing.T) {
 	if !hasVolumes(&pod) || pod.SecurityContext.FSGroup == nil || *pod.SecurityContext.FSGroup != 65532 {
 		t.Fatalf("pod %+v", pod)
 	}
+	if args := strings.Join(pod.Containers[0].Args, " "); !strings.Contains(args,
+		"-data-dir /var/lib/localaws -auth auto -auth-config /etc/localaws/s3-auth/auth.json") {
+		t.Errorf("the gateway runs %q", args)
+	}
 	for _, v := range pod.Volumes {
 		if v.Name == s3AuthVolume && (v.Secret.Optional == nil || !*v.Secret.Optional) {
 			t.Errorf("the Secret's volume is not optional: %+v", v)
@@ -250,6 +254,7 @@ func TestKubeS3Auth(t *testing.T) {
 
 	// What the eks module wrote stays; localaws.json is the pack's.
 	s.Data["eks-shop.json"], s.Data["auth.json"], s.Data[s3AuthKey] = []byte("{}"), []byte(`{"x":1}`), []byte("changed")
+	s.Data["locked"] = []byte("true")
 	if _, err = secrets.Update(ctx, s, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
@@ -257,8 +262,9 @@ func TestKubeS3Auth(t *testing.T) {
 	if _, err = p.Install(ctx, fakeSession{}, pack.Request{}); err != nil {
 		t.Fatal(err)
 	}
-	if s, err = secrets.Get(ctx, s3AuthSecret, metav1.GetOptions{}); err != nil || len(s.Data) != 3 ||
-		string(s.Data["auth.json"]) != `{"x":1}` || string(s.Data[s3AuthKey]) != s3AuthIdentity {
+	if s, err = secrets.Get(ctx, s3AuthSecret, metav1.GetOptions{}); err != nil || len(s.Data) != 4 ||
+		string(s.Data["auth.json"]) != `{"x":1}` || string(s.Data["eks-shop.json"]) != "{}" ||
+		string(s.Data["locked"]) != "true" || string(s.Data[s3AuthKey]) != s3AuthIdentity {
 		t.Errorf("after a second Install: %v %+v", err, s)
 	}
 	if f.starts != starts {
