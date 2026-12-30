@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.1.0](https://github.com/localcloud-io/localcloud-aws/compare/v0.0.0...v0.1.0) (2026-12-30)
+
+
+### ⚠ BREAKING CHANGES
+
+* **eks:** an existing kind-aws cluster's or services instance's S3 data is not carried over. The next install replaces SeaweedFS with the gateway on the same claim; the admin's keys are kept and the buckets in s3.buckets are created again, but SeaweedFS's buckets and objects are not migrated (its files stay on the claim until it is deleted). The same holds when a cluster gains the localaws add-on.
+
+### Added
+
+* **eks:** the S3 stand-in is localcloud-aws's S3, replacing SeaweedFS ([#72](https://github.com/localcloud-io/localcloud-aws/issues/72)) ([15fae5f](https://github.com/localcloud-io/localcloud-aws/commit/15fae5fbeb23154583de5fad07704d33175eb81c))
+* **elasticache:** ElastiCache control plane for Valkey and Redis OSS over engines ([#59](https://github.com/localcloud-io/localcloud-aws/issues/59)) ([4e3c224](https://github.com/localcloud-io/localcloud-aws/commit/4e3c2246226be238a7b186aa7b0207be6b2c3434)), closes [#6](https://github.com/localcloud-io/localcloud-aws/issues/6)
+* **engines:** RDS, ElastiCache and MSK engines on Docker, opt-in ([#66](https://github.com/localcloud-io/localcloud-aws/issues/66)) ([9daa2f0](https://github.com/localcloud-io/localcloud-aws/commit/9daa2f0d68e6927fbb7fdf76f501ce8af1c68ded))
+* **engines:** RDS, ElastiCache and MSK engines on Kubernetes through the eks stack ([#69](https://github.com/localcloud-io/localcloud-aws/issues/69)) ([659c0f1](https://github.com/localcloud-io/localcloud-aws/commit/659c0f12b7b67793f64e8b3e475fe558c30b5764))
+* **kafka:** MSK control plane for provisioned clusters over engines ([#60](https://github.com/localcloud-io/localcloud-aws/issues/60)) ([c9dc26a](https://github.com/localcloud-io/localcloud-aws/commit/c9dc26aa5b57f27833fe3f2d2bda77e489a34dc5)), closes [#6](https://github.com/localcloud-io/localcloud-aws/issues/6)
+* **plugins:** the localaws and eks add-ons and the kind-aws provider, with a kind E2E ([#71](https://github.com/localcloud-io/localcloud-aws/issues/71)) ([bb1d250](https://github.com/localcloud-io/localcloud-aws/commit/bb1d2506c4e42e134cf8d2d563fddee869e520a7))
+* **rds:** RDS control plane for PostgreSQL and MySQL over an engines driver ([#56](https://github.com/localcloud-io/localcloud-aws/issues/56)) ([5deeec7](https://github.com/localcloud-io/localcloud-aws/commit/5deeec72d5387b61ffe9044a7c63202f00559651)), closes [#6](https://github.com/localcloud-io/localcloud-aws/issues/6)
+* **s3:** on-disk storage, SigV4 and session auth, and the S3 parity suite ([#61](https://github.com/localcloud-io/localcloud-aws/issues/61)) ([0f8b41a](https://github.com/localcloud-io/localcloud-aws/commit/0f8b41a2c9b54226213f88a5f8a9d66f23cc4312))
+
+
+### Chores
+
+* **eks:** release the eks module at the repository's version ([#74](https://github.com/localcloud-io/localcloud-aws/issues/74)) ([7a8abdb](https://github.com/localcloud-io/localcloud-aws/commit/7a8abdb413ebf37ebf957eb8ae32e5016d317fd3))
+
 ## 0.0.0 (2026-12-29)
 
 
