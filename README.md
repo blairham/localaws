@@ -182,7 +182,7 @@ trust:
 ```
 
 The options, the outputs and what each refuses are in [the plugins' reference](docs/reference/plugins.md). The eks
-add-on's S3 is the eks module's SeaweedFS stand-in for now, not the gateway's S3.
+add-on's S3 is this repository's gateway; with the localaws add-on on the same cluster, the two share one S3.
 
 ## Pointing tools at it
 
