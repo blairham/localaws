@@ -237,7 +237,10 @@ func client(ctx context.Context, s cluster.Session) (*kube.Client, error) {
 	return kube.New(cfg)
 }
 
-// version is this module's version in the running build, or devel.
+// version is this module's version in the running build, or devel. The
+// module is released with the repository at the same version (tags
+// eks/vX.Y.Z beside vX.Y.Z, release-please's linked-versions), so the eks
+// image it defaults to is the one the same release published.
 func version() string {
 	bi, ok := debug.ReadBuildInfo()
 	if !ok {
