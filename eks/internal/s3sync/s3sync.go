@@ -53,6 +53,25 @@ func EnsureBuckets(ctx context.Context, c *s3.Client, buckets []string) error {
 	return nil
 }
 
+// MissingBuckets are the buckets ListBuckets does not show.
+func MissingBuckets(ctx context.Context, c *s3.Client, buckets []string) ([]string, error) {
+	out, err := c.ListBuckets(ctx, &s3.ListBucketsInput{})
+	if err != nil {
+		return nil, fmt.Errorf("listing the buckets: %w", err)
+	}
+	listed := map[string]bool{}
+	for _, b := range out.Buckets {
+		listed[aws.ToString(b.Name)] = true
+	}
+	var missing []string
+	for _, b := range buckets {
+		if !listed[b] {
+			missing = append(missing, b)
+		}
+	}
+	return missing, nil
+}
+
 // ParseURL splits s3://bucket/prefix.
 func ParseURL(u string) (string, string, error) {
 	rest, ok := strings.CutPrefix(u, "s3://")

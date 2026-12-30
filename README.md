@@ -114,7 +114,9 @@ ElastiCache, MSK, S3 and STS over real engines), as [cluster-providers](https://
 add-ons that install on any cluster and as a provider (`eks/provider`) that makes the kind cluster itself. Its
 in-cluster processes run from the image `ghcr.io/localcloud-io/localcloud-aws-eks`, released with the gateway. Clusters
 keep kind-aws's in-cluster names (namespace `kind-aws`, its labels and field manager), so a cluster made by kind-aws
-keeps working. [docs/eks](docs/eks/stand-ins.md) describes each stand-in. The kind-aws CLI is not part of it.
+keeps working, except for its S3 data: the S3 stand-in is this repository's gateway (one S3 per cluster, shared with
+the localaws add-on when it is there), and SeaweedFS's buckets are not carried over. [docs/eks](docs/eks/stand-ins.md)
+describes each stand-in. The kind-aws CLI is not part of it.
 
 ## Add-ons and the kind-aws provider
 

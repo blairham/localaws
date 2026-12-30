@@ -12,7 +12,7 @@ Guidance for AI coding agents working in this repository. `CLAUDE.md` imports th
 - Coverage grows by hand-writing services in priority order (decided 2026-12-25), not by generating them from the Smithy models. The kind-aws `addons/awsapi` gateway (RDS, ElastiCache, MSK control planes over real engines) is to be folded in here.
 - Changing the services an installation runs is the gateway's runtime selection (`POST /_localaws/services`), never a pod roll or a new container: only a new image (or, on Docker, a new port or endpoint) replaces the gateway. `TestKubeDoesNotRollThePodForAChangeOfServices` and `TestDockerKeepsTheContainerForAChangeOfServices` hold it.
 - Account `000000000000`; the region is the one a request is signed for (default `us-east-1`); credentials are never checked, except by S3 with `-auth sigv4` (opt-in). S3 keeps its state on disk with `-data-dir`; everything else is in memory.
-- S3 must stay at parity with the SeaweedFS kind-aws runs: `internal/s3/parity` is the suite, and CI's `S3 parity` job runs it against the built gateway and SeaweedFS at kind-aws's pinned image (`internal/s3/parity/run.sh`). A new S3 behavior gets a parity case; a case SeaweedFS itself fails is skipped on the oracle alone, with the reason.
+- S3 must stay at parity with the SeaweedFS kind-aws ran (the eks module's S3 stand-in is this gateway now): `internal/s3/parity` is the suite, and CI's `S3 parity` job runs it against the built gateway and SeaweedFS at kind-aws's pinned image (`internal/s3/parity/run.sh`). A new S3 behavior gets a parity case; a case SeaweedFS itself fails is skipped on the oracle alone, with the reason.
 - SigV4 verification and IAM policy evaluation are never written here: they come from localiam's `verify` and `policy` packages, behind `s3.Authenticator` (`internal/s3/auth_localiam.go` is the one file that wires them).
 
 ## Quick reference
@@ -40,7 +40,7 @@ root one.
 ## Layout
 
 ```
-cmd/gateway/          the server's main: -listen, -services, -log-format, -quiet, -data-dir, -auth, -auth-config, -engines none|docker|kube, -docker-socket, -engines-owner, the kube driver's -engines-namespace, -engines-state-namespace, -engines-host-ports, -engines-node-ports, -engines-host-address; kube.go adapts eks/engines to internal/engines; what the image runs
+cmd/gateway/          the server's main (and `gateway forward`, the eks S3 stand-in's TCP forward to a shared gateway): -listen, -services, -log-format, -quiet, -data-dir, -auth, -auth-config, -engines none|docker|kube, -docker-socket, -engines-owner, the kube driver's -engines-namespace, -engines-state-namespace, -engines-host-ports, -engines-node-ports, -engines-host-address; kube.go adapts eks/engines to internal/engines; what the image runs
 cmd/pack/             the AWS pack's plugin main (ghcr.io/localcloud-io/cloud/aws/pack, family cloud-pack-aws)
 plugins/localaws/     the localaws add-on's plugin main (localcloud-io/cluster/addon/localaws, cluster-providers' protocol): serve.Addon(awspack.AddonDriver)
 awspack/              the pack: Info/Install/Status/Access/Reset/Uninstall; addon.go (the localaws cluster-providers add-on: the kube backend in its own namespace, labeled with the host's owner, outputs from the options alone); kube.go (namespace localcloud-aws, Deployment and NodePort Service, the API server's service proxy), kubeengines.go (engines=true on Kubernetes: the engines' namespace, the gateway's ServiceAccount and Roles, cert-manager), docker.go (the Docker Engine API, container localcloud-aws on 127.0.0.1)
@@ -48,7 +48,7 @@ internal/gateway/     the edge router; sdk_test.go drives every service with the
 internal/console/     serves the embedded web console at / to browsers (IsPageLoad), assets under /_localaws/ui/; a placeholder when unbuilt
 web/                  the console: React + Cloudscape + AWS SDK v3, calling the real APIs on the same origin
 internal/awsproto/    shared wire formats: JSON and query/XML protocols and errors, aws-chunked bodies, IDs, ARNs
-internal/s3/          REST-XML; store.go (in memory, or on disk with -data-dir), body.go (aws-chunked, checksums), auth.go (the Authenticator interface, IAM actions per request), authconfig.go (-auth-config), listing.go, multipart.go
+internal/s3/          REST-XML; store.go (in memory, or on disk with -data-dir), body.go (aws-chunked, checksums), auth.go (the Authenticator interface, IAM actions per request), authconfig.go (-auth-config), authreload.go (re-reading it; -auth auto's one-way lock), listing.go, multipart.go
 internal/s3/parity/   the S3 parity suite (real SDK, in process or against S3_PARITY_ENDPOINT); run.sh drives CI's targets
 internal/sqs/         JSON protocol (what current SDKs speak; the old query protocol is not served)
 internal/sns/         query protocol; delivers to sqs in-process and to http(s) endpoints
@@ -141,11 +141,18 @@ Rules, condensed from kind-aws's (its AGENTS.md at 541fde6 has the long form of 
   existing cluster's next install. Every data service's names reach CoreDNS through `dataEndpoints`, one managed
   block; a new data service's objects carry its `app.kubernetes.io/component` label (`serviceComponents`).
 - **Pod Identity fails closed** (`failurePolicy: Fail`; an error deciding on a pod refuses it). An association has no
-  static keys; session credentials derive from SeaweedFS's session JWT, so never change the derivation alone. The
+  static keys; session credentials derive from the session JWT (SeaweedFS's format, which localiam verifies for the S3
+  stand-in, the STS stand-in and RDS IAM), so never change the derivation alone. The
   webhook and agent read their config from the `pod-identity` Secret per request. A runtime association change
   restarts nothing (`TestAnAssociationChangeRestartsNothing`).
 - **The ECR stand-in replaces the registry, never fronts it**; trusting the CA on the host is never automatic.
-- MSK runs, routes and reports from `File.AllMSK()`, never `File.MSK`. The S3 stand-in is SeaweedFS, pinned.
+- MSK runs, routes and reports from `File.AllMSK()`, never `File.MSK`.
+- **The S3 stand-in is this repository's gateway** (`stack/s3.go`: `ghcr.io/localcloud-io/localcloud-aws:<eks version>`,
+  `localcloud-aws:dev` for a development build, `s3.image` to override), `-auth sigv4` over an auth config in the
+  `s3-config` Secret that it reloads, so a grant change rolls nothing. **One S3 per cluster**: with the localaws add-on
+  present (`stack/localaws.go`), eks runs a `forward` behind its unchanged `s3` Service and merges its auth config
+  into the add-on's `s3-auth` Secret; that gateway's S3 (`-auth auto`) then stays locked until the last instance's
+  uninstall opens it explicitly. Never let a missing file reopen it.
 
 ## Adding a service or an operation
 

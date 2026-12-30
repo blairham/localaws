@@ -7,12 +7,16 @@ there is no docker (the release archives carry it, and `make build` gives `dist/
 
 ```
 gateway [-listen :4566] [-services s3,sqs] [-log-format text|json] [-quiet]
-        [-data-dir DIR] [-auth sigv4 -auth-config FILE]
+        [-data-dir DIR] [-auth sigv4|auto -auth-config FILE]
         [-engines none|docker|kube] [-docker-socket /var/run/docker.sock] [-engines-owner name]
         [-engines-namespace localcloud-aws-engines] [-engines-state-namespace localcloud-aws]
         [-engines-host-ports 4510-4559] [-engines-node-ports 30510-30559] [-engines-host-address 127.0.0.1]
+gateway forward -listen :PORT -to HOST:PORT
 gateway version
 ```
+
+`gateway forward` is a plain TCP forward, each connection piped to `-to` (resolved again per connection). The eks
+module's S3 stand-in runs it when the cluster's localaws add-on serves S3 (`docs/eks/stand-ins.md`).
 
 ## Flags
 
@@ -23,8 +27,8 @@ gateway version
 | `-log-format` | `text` | the request log's format: `text` or `json` |
 | `-quiet` | | log only errors |
 | `-data-dir` | in memory | a directory S3 keeps its buckets, objects, versions, uploads and bucket configuration in, so they survive a restart; a reset (or disabling S3) empties it |
-| `-auth` | off | `sigv4`: S3 serves only requests signed by an identity in `-auth-config`, and only what its policy allows; off serves every request, signed or not |
-| `-auth-config` | | the JSON file of identities, policies and session key `-auth sigv4` checks against (below) |
+| `-auth` | off | `sigv4`: S3 serves only requests signed by an identity in `-auth-config`, and only what its policy allows; `auto`: S3 serves every request until `-auth-config` holds a valid config, then as `sigv4`, for good (below); off serves every request, signed or not |
+| `-auth-config` | | the JSON file of identities, policies and session key `-auth` checks against (below), read again when it changes |
 | `-engines` | `none` | where RDS, ElastiCache and MSK run their engines: `none` (creates are refused, saying so), `docker`, or `kube` (the gateway's own cluster, from its pod) |
 | `-docker-socket` | `/var/run/docker.sock` | the Docker daemon's unix socket, for `-engines docker` |
 | `-engines-owner` | the host name | the owner label on this gateway's engine containers; two gateways on one daemon need different owners |
@@ -120,6 +124,26 @@ uploads); `admin` allows everything; `policy` is an IAM policy document. `sessio
 Identity session tokens: HS256 JWTs signed with `key` naming `issuer`, whose access key and secret derive from
 their session id. A session may do what both the policies its `pol` claim names (from `policies`; any other
 name allows nothing) and its session policy (`spol`) allow.
+
+### Reloading, and `-auth auto`
+
+The gateway looks at `-auth-config` again every two seconds and takes up a change without a restart (a Kubernetes
+Secret mounted as a directory, never with `subPath`, is updated in place by the kubelet). `GET /_localaws/health`
+reports what S3 checks against as `s3Auth`: `open`, `sha256:<hex>` of the config file in use, or `closed: <reason>`
+while it refuses every request, so whoever writes the file can tell when a change is live.
+
+`-auth sigv4` needs a valid file at start. `-auth auto` starts open while the file is missing, as with no `-auth`.
+Either way, once a valid config has been loaded **S3 is locked**: a later missing, unreadable or invalid file refuses
+every request (`closed`), and it never goes back to open by absence. Only a file holding exactly `{"mode": "open"}`
+opens it again, and only with `-auth auto`. The lock is kept in memory, in an `auth-locked` file under `-data-dir`
+(which a reset leaves alone), and by a file named `locked` beside the config: with any of them present, a missing
+config is closed after a restart too. Without `-data-dir` (or with a data directory that does not survive, such as an
+emptyDir on a rescheduled pod) the `locked` file is the only guard across restarts. An invalid file is closed even
+before S3 was ever locked.
+
+The eks module uses this to share one S3 per cluster: on a cluster with the localaws add-on, it merges its
+identities and session key into the add-on's `s3-auth` Secret, which that gateway runs with `-auth auto`
+([the S3 stand-in](../eks/stand-ins.md#the-s3-stand-in)).
 
 The [S3 parity suite](../../internal/s3/parity) proves S3 against SeaweedFS, case by case; CI's `S3 parity` job
 runs it against both.

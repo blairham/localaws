@@ -24,7 +24,7 @@ runtime ones (it refuses a file that now declares one of them; delete it first).
 characters as EKS's, kept for as long as it exists. A service account has one association, as on EKS. `create`
 returns once every add-on that reads associations holds the change, so a pod created after it is matched and its
 credentials are accepted everywhere. **A change restarts nothing**: the webhook and the agent read the associations
-from the `pod-identity` Secret per request, SeaweedFS holds no association (each session carries its grants), and
+from the `pod-identity` Secret per request, the S3 stand-in holds no association (each session carries its grants), and
 localiam (the STS stand-in, and RDS IAM beside each instance) re-reads its Secret-mounted files and reports what it
 holds, which `create` and `delete` wait on.
 `-cluster` reaches the cluster through kind-aws's own kubeconfig; `-context` names a kube context instead (in
@@ -50,14 +50,15 @@ an `ASIA...` access key, a secret, a session token, and an expiration six hours 
 the agent as they do on EKS. Two pods of one association have two keys and two role sessions, and each key stops
 working when it expires (deleting the pod does not revoke it, as on AWS).
 
-Nothing is registered anywhere: the session token is [SeaweedFS's stateless STS
-session](https://github.com/seaweedfs/seaweedfs/tree/master/weed/iam/sts) (an HS256 JWT signed with a cluster
-session key, from whose session id the key and secret are derived), so every verifier given that key checks a
-credential on its own from its first request, with no race against the agent and nothing lost when it restarts.
-The key is made on the first install and kept in the `pod-identity` Secret. The S3 stand-in verifies sessions with
-SeaweedFS's own STS (`-s3.iam.config`): every session names one base policy and carries its association's bucket
-grants as its session policy, which SeaweedFS also requires to allow, as STS does with a session policy passed to
-`AssumeRole` (no grants is an explicit deny). So SeaweedFS is configured with no association, and a session keeps its
+Nothing is registered anywhere: the session token is a stateless STS session in the format of [SeaweedFS's
+STS](https://github.com/seaweedfs/seaweedfs/tree/master/weed/iam/sts) (an HS256 JWT signed with a cluster session
+key, from whose session id the key and secret are derived), so every verifier given that key checks a credential on
+its own from its first request, with no race against the agent and nothing lost when it restarts. The key is made
+on the first install and kept in the `pod-identity` Secret. The S3 stand-in (localcloud-aws's gateway) verifies
+sessions with the `sessions` of its auth config, through localiam's verify package: every session names one base
+policy (`kind-aws-pod-identity`, every S3 action) and carries its association's bucket grants as its session policy,
+which must allow too, as STS has it for a session policy passed to `AssumeRole` (no grants is an explicit deny). So
+the S3 stand-in is configured with no association, and a session keeps its
 S3 grants until it expires even once its association is deleted, as credentials EKS issued do. The STS stand-in and
 RDS IAM's localiam verify with `-session-key-file`, binding each session to its association, so deleting the
 association refuses its sessions there at once.

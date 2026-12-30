@@ -68,6 +68,11 @@ func Uninstall(ctx context.Context, w io.Writer, c *kube.Client) error {
 	if err := withdrawGPUs(ctx, w, c); err != nil {
 		return err
 	}
+	// Before the namespace goes: its s3-config Secret names the localaws
+	// add-on whose S3 holds the cluster's identities and session key.
+	if err := detachS3(ctx, w, c, Namespace); err != nil {
+		return err
+	}
 	if err := deleteNamespace(ctx, w, c, Namespace); err != nil {
 		return err
 	}

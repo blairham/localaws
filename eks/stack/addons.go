@@ -109,6 +109,11 @@ func installServices(ctx context.Context, w io.Writer, c *kube.Client, f *config
 	if err := wait(ctx, w, c, f); err != nil {
 		return err
 	}
+	// The webhook creates them when it starts; this install's S3 may be
+	// new (the localaws add-on's, since), and the webhook does not restart.
+	if err := createBuckets(ctx, w, c, in, f); err != nil {
+		return err
+	}
 	// An install that changed only associations rolled nothing; localiam
 	// takes them up from its files.
 	return waitLocalIAM(ctx, w, c, f, 3*time.Minute)

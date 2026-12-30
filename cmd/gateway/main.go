@@ -6,11 +6,21 @@
 // people start it through localcloud (or its localaws alias), not by hand.
 //
 //	gateway [-listen :4566] [-services s3,sqs] [-log-format text|json] [-quiet]
-//	        [-data-dir DIR] [-auth sigv4 -auth-config FILE]
+//	        [-data-dir DIR] [-auth sigv4|auto -auth-config FILE]
 //	        [-engines none|docker|kube] [-docker-socket /var/run/docker.sock] [-engines-owner name]
 //	        [-engines-namespace localcloud-aws-engines] [-engines-state-namespace localcloud-aws]
 //	        [-engines-host-ports 4510-4559] [-engines-node-ports 30510-30559] [-engines-host-address 127.0.0.1]
+//	gateway forward -listen :PORT -to HOST:PORT
 //	gateway version
+//
+// -auth sigv4 and -auth auto read -auth-config again when it changes
+// (s3.ReloadingAuth). auto serves every S3 request until a valid config is
+// there, then verifies them; from then on only an explicit {"mode": "open"}
+// opens S3 again, and a missing or invalid file refuses every request.
+//
+// forward is a plain TCP forward, nothing else: the eks module's S3 stand-in
+// runs it to hand its Service to the localaws gateway's S3 when the cluster
+// has one (docs/eks/stand-ins.md).
 //
 // -engines docker runs RDS, ElastiCache and MSK engines as containers on
 // the Docker daemon at -docker-socket. Access to that socket is root on
@@ -35,6 +45,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
@@ -66,8 +77,9 @@ type config struct {
 	enginesHostAddress                      string
 	// dataDir keeps S3's objects across restarts; empty keeps them in memory.
 	dataDir string
-	// auth is "" (every request served, signed or not) or "sigv4"
-	// (requests signed by authConfig's identities, as their policies allow).
+	// auth is "" (every request served, signed or not), "sigv4" (requests
+	// signed by authConfig's identities, as their policies allow) or "auto"
+	// (sigv4 once authConfig is there, open until then).
 	auth, authConfig     string
 	hostPorts, nodePorts kubeengines.PortRange
 	quiet                bool
@@ -114,9 +126,10 @@ func parse(args []string, stderr io.Writer) (config, error) {
 	fs.StringVar(&c.dataDir, "data-dir", envOr("LOCALAWS_DATA_DIR", ""),
 		"directory S3 keeps its buckets and objects in across restarts (default: in memory)")
 	fs.StringVar(&c.auth, "auth", envOr("LOCALAWS_AUTH", ""),
-		"S3 authentication: empty serves every request; sigv4 requires requests signed by -auth-config's identities")
+		"S3 authentication: empty serves every request; sigv4 requires requests signed by -auth-config's identities; "+
+			"auto is sigv4 once -auth-config exists, open until then")
 	fs.StringVar(&c.authConfig, "auth-config", envOr("LOCALAWS_AUTH_CONFIG", ""),
-		"JSON file of the identities, policies and session key -auth sigv4 checks requests against")
+		"JSON file of the identities, policies and session key -auth checks requests against, read again when it changes")
 	fs.StringVar(&c.engines, "engines", envOr("LOCALAWS_ENGINES", "none"),
 		"where RDS, ElastiCache and MSK run their engines: none, docker (root-equivalent access to the Docker daemon), "+
 			"or kube (the gateway's own cluster)")
@@ -154,14 +167,14 @@ func parse(args []string, stderr io.Writer) (config, error) {
 	case "", "off", "none":
 		c.auth = ""
 		if c.authConfig != "" {
-			return c, errors.New("-auth-config needs -auth sigv4")
+			return c, errors.New("-auth-config needs -auth sigv4 or auto")
 		}
-	case "sigv4":
+	case "sigv4", "auto":
 		if c.authConfig == "" {
-			return c, errors.New("-auth sigv4 needs -auth-config")
+			return c, fmt.Errorf("-auth %s needs -auth-config", c.auth)
 		}
 	default:
-		return c, fmt.Errorf("-auth %q: sigv4, or empty for none", c.auth)
+		return c, fmt.Errorf("-auth %q: sigv4, auto, or empty for none", c.auth)
 	}
 	_, err := c.enabled()
 	return c, err
@@ -187,6 +200,18 @@ func run(args []string, stdout, stderr io.Writer) error {
 	if len(args) == 1 && (args[0] == "version" || args[0] == "-v" || args[0] == "--version") {
 		_, err := fmt.Fprintln(stdout, "gateway", Version)
 		return err
+	}
+	if len(args) > 0 && args[0] == "forward" {
+		fc, err := parseForward(args[1:], stderr)
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		return runForward(ctx, fc, nil, slog.New(slog.NewJSONHandler(stderr, nil)))
 	}
 	c, err := parse(args, stderr)
 	if errors.Is(err, flag.ErrHelp) {
@@ -217,7 +242,7 @@ func serve(ctx context.Context, c config, stderr io.Writer) error {
 	log := slog.New(handler)
 
 	// S3's options first: a bad -auth-config fails before any engine starts.
-	opts, err := c.options()
+	opts, err := c.options(log.With("component", "s3-auth"))
 	if err != nil {
 		return err
 	}
@@ -295,16 +320,24 @@ func serve(ctx context.Context, c config, stderr io.Writer) error {
 }
 
 // options are the gateway's service options from the flags.
-func (c config) options() ([]gateway.Option, error) {
+func (c config) options(log *slog.Logger) ([]gateway.Option, error) {
 	o := s3.Options{DataDir: c.dataDir}
-	if c.auth == "sigv4" {
-		ac, err := s3.LoadAuthConfig(c.authConfig)
+	if c.auth != "" {
+		// The lock that keeps S3 verifying once it has started to lives in
+		// the data directory, so a restart cannot open it; in memory, only
+		// a "locked" file beside the config keeps it across restarts.
+		lock := ""
+		if c.dataDir != "" {
+			if err := os.MkdirAll(c.dataDir, 0o750); err != nil {
+				return nil, err
+			}
+			lock = filepath.Join(c.dataDir, s3.LockFileName)
+		}
+		a, err := s3.NewReloadingAuth(c.authConfig, lock, c.auth == "auto", s3.ReloadInterval, log)
 		if err != nil {
 			return nil, err
 		}
-		if o.Auth, err = s3.NewAuthenticator(ac); err != nil {
-			return nil, err
-		}
+		o.Auth = a
 	}
 	return []gateway.Option{gateway.WithS3(o)}, nil
 }

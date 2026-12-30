@@ -54,7 +54,6 @@ const (
 	e2eOwner       = "lca-e2e"
 	scratchCluster = "scratch-lca-e2e"
 	scratchKindAWS = "scratch-lca-e2e-kind-aws"
-	gatewayImage   = "localcloud-aws:dev"
 	region         = "us-east-1"
 	// The engines' host port pool and the NodePorts it maps to, one for
 	// one (eks/engines' defaults), and the gateway's 4566.
