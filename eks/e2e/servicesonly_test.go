@@ -112,7 +112,7 @@ func testServicesOnly(ctx context.Context, t *testing.T, rt *runtime.Runtime, fi
 			t.Fatal(oerr)
 		}
 		rds := out.Services["rds/orders-db"]
-		if out.Prefix != "KIND_AWS" || out.Values["KIND_AWS_S3_E2E_BUCKET_B_NAME"] != "e2e-bucket-b" ||
+		if out.Prefix != "KIND_AWS_" || out.Values["KIND_AWS_S3_E2E_BUCKET_B_NAME"] != "e2e-bucket-b" ||
 			!strings.HasPrefix(out.Values["KIND_AWS_S3_ENDPOINT"], "http://s3."+projectB+".svc.cluster.local:") ||
 			rds.Secrets["password"].Namespace != projectB || rds.Outputs["database"] != "orders" {
 			t.Errorf("outputs %s", mustJSON(t, out))
@@ -208,7 +208,9 @@ func inProjectB(key string) bool {
 }
 
 // clusterObjects is every object of every resource the cluster lists, but
-// churn and the volumes provisioned for projectB's claims, by objectKey.
+// churn and the cluster-scoped objects the cluster itself makes for
+// projectB's (the volumes provisioned for its claims, the ClusterIPs
+// allocated to its Services), by objectKey.
 func clusterObjects(ctx context.Context, t *testing.T, cs kubernetes.Interface, dyn dynamic.Interface) map[string]bool {
 	t.Helper()
 	lists, err := cs.Discovery().ServerPreferredResources()
@@ -231,7 +233,8 @@ func clusterObjects(ctx context.Context, t *testing.T, cs kubernetes.Interface, 
 			}
 			for i := range items.Items {
 				u := &items.Items[i]
-				if r.Name == "persistentvolumes" && claimedIn(u, projectB) {
+				if r.Name == "persistentvolumes" && claimedIn(u, projectB) ||
+					r.Name == "ipaddresses" && allocatedIn(u, projectB) {
 					continue
 				}
 				out[objectKey(gv.Group, r.Name, u.GetNamespace(), u.GetName())] = true
@@ -242,6 +245,13 @@ func clusterObjects(ctx context.Context, t *testing.T, cs kubernetes.Interface, 
 		t.Fatal("the cluster listed no objects at all")
 	}
 	return out
+}
+
+// allocatedIn reports whether an IPAddress is the API server's allocation
+// of a ClusterIP to a Service in ns.
+func allocatedIn(ip *unstructured.Unstructured, ns string) bool {
+	got, _, _ := unstructured.NestedString(ip.Object, "spec", "parentRef", "namespace") //nolint:errcheck // absent is ""
+	return got == ns
 }
 
 // claimedIn reports whether a PersistentVolume is bound to a claim in ns.
