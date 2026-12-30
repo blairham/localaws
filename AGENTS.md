@@ -103,7 +103,8 @@ eks/                  the root package (package eks): cluster-providers add-ons 
                       cluster add-ons, from a whole config.Parse file and the image) and Services (the data services
                       as a namespaced instance, from config.ParseServices); outputs.go is what a project sees,
                       pinned by TestServicesAddonOutputsAreStable and testdata/services-outputs.golden.json;
-                      driver.go is both as one add-on driver (name eks) for the plugin
+                      driver.go is both as one add-on driver (name eks) for the plugin, or with servicesOnly the
+                      instance alone, refusing what it would install cluster-wide (stack.MissingForServices)
 eks/plugins/          the plugin mains: eks (localcloud-io/cluster/addon/eks) and kind-aws
                       (localcloud-io/cluster/provider/kind-aws), each defaulting to the eks image of its version
 eks/config/           kind-aws.yml: every section, AWS's rules (cited), the engine versions with their pinned images

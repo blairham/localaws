@@ -55,7 +55,10 @@ const (
 	e2eOwner       = "lca-e2e"
 	scratchCluster = "scratch-lca-e2e"
 	scratchKindAWS = "scratch-lca-e2e-kind-aws"
-	region         = "us-east-1"
+	// projectB is the namespace of a second project on the cluster, whose
+	// eks add-on has servicesOnly (backend shared).
+	projectB = "shop-b"
+	region   = "us-east-1"
 	// The engines' host port pool and the NodePorts it maps to, one for
 	// one (eks/engines' defaults), and the gateway's 4566.
 	poolSize, firstHostPort, firstNodePort = 50, 4510, 30510
@@ -120,6 +123,33 @@ backends:
                 serviceAccount: app
                 roleArn: arn:aws:iam::000000000000:role/app
                 s3: {read: [e2e-bucket], write: [e2e-bucket]}
+  shared:
+    cluster:
+      provider: kind
+      options:
+        ports:
+` + ports.String() + `    addons:
+      - name: eks
+        options:
+          image: ` + image + `
+          namespace: ` + projectB + `
+          servicesOnly: true
+          config: |
+            name: ` + scratchCluster + `
+            rds:
+              - endpoint: orders-db.b2c3d4.us-east-1.rds.amazonaws.com
+                engine: postgres
+                version: "17"
+                dbName: orders
+                masterUsername: app
+                masterPassword: e2e-orders-b-pass
+            s3:
+              buckets: [e2e-bucket-b]
+            podIdentity:
+              - namespace: ` + projectB + `
+                serviceAccount: app
+                roleArn: arn:aws:iam::000000000000:role/app-b
+                s3: {read: [e2e-bucket-b], write: [e2e-bucket-b]}
   kind-aws:
     cluster:
       provider: kind-aws
@@ -157,7 +187,8 @@ func choice(t *testing.T, r *backends.Resolved, name string) runtime.AddonChoice
 // installs the localaws add-on from its plugin and drives the gateway (S3,
 // SQS, and RDS, ElastiCache and MSK over engines in the cluster), installs
 // the eks add-on beside it (Pod Identity, STS, an RDS instance and an S3
-// bucket a pod reaches), uninstalls both to nothing of theirs and deletes
+// bucket a pod reaches), gives a second project the eks add-on with
+// servicesOnly (testServicesOnly), uninstalls both to nothing of theirs and deletes
 // the cluster; then makes a second scratch cluster with provider: kind-aws
 // through its plugin and deletes it.
 func TestPluginsOnKind(t *testing.T) {
@@ -219,7 +250,10 @@ func TestPluginsOnKind(t *testing.T) {
 
 		localawsDone := t.Run("localaws", func(t *testing.T) { testLocalaws(ctx, t, rt, plain, cs) })
 		eksDone := localawsDone && t.Run("eks", func(t *testing.T) { testEKS(ctx, t, rt, plain, cs) })
-		if !eksDone {
+		soDone := eksDone && t.Run("services-only", func(t *testing.T) {
+			testServicesOnly(ctx, t, rt, plain, resolve(t, reg, "shared"), env.Session, cfg, cs)
+		})
+		if !soDone {
 			t.Fatal("the add-ons did not pass; not uninstalling them, so the dump shows them")
 		}
 		t.Run("uninstall", func(t *testing.T) { testUninstall(ctx, t, rt, plain, env.Session, cs) })
