@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.0](https://github.com/localcloud-io/localcloud-aws/compare/eks/v0.1.0...eks/v0.2.0) (2026-12-30)
+
+
+### Added
+
+* **eks:** servicesOnly, the eks add-on's data services alone in a namespace ([#86](https://github.com/localcloud-io/localcloud-aws/issues/86)) ([d67c087](https://github.com/localcloud-io/localcloud-aws/commit/d67c087263559571c1c631509bee3705769435fa))
+
 ## 0.1.0 (2026-12-30)
 
 
