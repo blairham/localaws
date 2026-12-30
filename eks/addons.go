@@ -35,6 +35,7 @@ import (
 	"errors"
 	"io"
 	"runtime/debug"
+	"strings"
 
 	"github.com/blairham/cluster-providers/addon"
 	"github.com/blairham/cluster-providers/cluster"
@@ -86,6 +87,10 @@ func Services(o ServicesOptions) addon.Addon {
 type services struct {
 	client func(context.Context, cluster.Session) (*kube.Client, error)
 	opts   ServicesOptions
+	// only is the eks add-on's servicesOnly: Install refuses, before any
+	// change, a cluster that lacks what the instance would otherwise
+	// install cluster-wide (refuseMissing).
+	only bool
 }
 
 func (*services) Name() string { return ServicesName }
@@ -128,6 +133,11 @@ func (a *services) Install(ctx context.Context, s cluster.Session) (*addon.Statu
 	c, err := a.client(ctx, s)
 	if err != nil {
 		return nil, err
+	}
+	if a.only {
+		if rerr := refuseMissing(ctx, c, a.opts.File); rerr != nil {
+			return nil, rerr
+		}
 	}
 	id, err := a.identity(ctx, s, c)
 	if err != nil {
@@ -213,6 +223,20 @@ func (a *services) Uninstall(ctx context.Context, s cluster.Session) error {
 		}
 	}
 	return stack.UninstallServices(ctx, io.Discard, c, a.opts.Namespace, nil)
+}
+
+// refuseMissing refuses, as the eks add-on's servicesOnly, a cluster that
+// lacks what the instance needs cluster-wide: servicesOnly never installs
+// it, where the services add-on alone would install cert-manager.
+func refuseMissing(ctx context.Context, c *kube.Client, f *config.File) error {
+	missing, err := stack.MissingForServices(ctx, c, f)
+	if err != nil || len(missing) == 0 {
+		return err
+	}
+	return &cluster.UnsupportedError{
+		Provider: AddonName,
+		Op:       "servicesOnly on a cluster without " + strings.Join(missing, " or "),
+	}
 }
 
 func (a *services) checkNamespace() error {

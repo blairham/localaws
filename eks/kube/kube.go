@@ -86,6 +86,14 @@ func New(cfg *rest.Config) (*Client, error) {
 	return &Client{CS: cs, Rest: cfg, dyn: dyn, mapper: mapper}, nil
 }
 
+// NewFromClients is a client of a typed and a dynamic client (fakes, in
+// tests), mapping kinds to resources through cs's discovery. It has no REST
+// config, so it cannot port-forward.
+func NewFromClients(cs kubernetes.Interface, dyn dynamic.Interface) *Client {
+	mapper := restmapper.NewDeferredDiscoveryRESTMapper(memory.NewMemCacheClient(cs.Discovery()))
+	return &Client{CS: cs, dyn: dyn, mapper: mapper}
+}
+
 // Apply server-side applies typed objects in order, forcing kind-aws's
 // ownership of the fields it sets.
 func (c *Client) Apply(ctx context.Context, w io.Writer, objs ...runtime.Object) error {

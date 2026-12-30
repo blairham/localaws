@@ -81,12 +81,38 @@ stand-ins, as a namespaced instance) in one.
 | `config` | every default | a `kind-aws.yml` file's contents ([the file](../eks/config.md)); `${VAR}` expands from the host's environment for the project |
 | `image` | `ghcr.io/localcloud-io/localcloud-aws-eks:<version>` | the eks image |
 | `namespace` | `eks-services` | the data services' namespace; not `kind-aws`, the cluster's own instance |
+| `servicesOnly` | `false` | only the data services' instance in `namespace`, never the cluster add-ons (below); since 0.2 |
 
 - **Install** applies the cluster add-ons, then the data services. A session that is not a Kubernetes cluster, and
   what the cluster add-ons cannot carry on this cluster, are refused with `*cluster.UnsupportedError` before any
   change.
 - **Uninstall** removes the data services, then the cluster add-ons, and refuses while another services instance is
   left on the cluster.
+
+### `servicesOnly`
+
+For a project on a cluster others share (a kind-aws cluster, or a cluster or vcluster a project adopts), as
+kind-compose installs a kind-aws file's data services into a project's namespace:
+
+- **Install** and **Uninstall** act on the services instance in `namespace` alone, as the eks module's `Services`
+  add-on does. They never install or remove a cluster add-on: Pod Identity, the STS, ECR and ALB stand-ins,
+  metrics-server, storage classes, cert-manager, or the `kind-aws` namespace's instance.
+- `config` may be a whole `kind-aws.yml`: its data services are read as `config.ParseServices` reads them and its
+  cluster sections are ignored. It must have a data service (`rds`, `elasticache`, `msk` or `s3`), or the options are
+  refused.
+- What the instance would otherwise install cluster-wide is refused with `*cluster.UnsupportedError`, before any
+  change, naming what is missing: cert-manager, when a data service serves TLS (any RDS for PostgreSQL, RDS with IAM
+  authentication, ElastiCache with transit encryption, MSK with a TLS listener), and CoreDNS (the `coredns` ConfigMap
+  in `kube-system`). Install cert-manager on the cluster, or install the eks add-on without `servicesOnly` once,
+  first.
+- Outside its namespace the instance changes only its own share of what instances share: its section of CoreDNS's
+  configuration (and the restart that loads it), its Pod Identity associations (and the cluster's session key) in
+  the `pod-identity` Secret when the cluster has kind-aws's Pod Identity, and its S3 identities in the localaws
+  add-on's `s3-auth` Secret when that add-on is there (one S3 per cluster). It creates its namespace when missing,
+  and deletes it on Uninstall only then. Without Pod Identity, the file's `podIdentity` grants are served by the
+  instance's static keys, as the `Services` add-on does.
+- **Uninstall** removes only its own instance, so it succeeds whatever other instances remain.
+- **Status** reports the instance alone. **Outputs** are the same as without it.
 - **Outputs** are the `Services` add-on's exactly (pinned by `eks/testdata/services-outputs.golden.json`), prefix
   `KIND_AWS_`: per RDS instance `KIND_AWS_RDS_<NAME>_ENDPOINT` and `_PORT`, ElastiCache endpoints, MSK
   bootstrap brokers, `KIND_AWS_S3_ENDPOINT` and `KIND_AWS_S3_<BUCKET>_NAME`, and a service per data service with its
@@ -105,7 +131,9 @@ add-ons installed. Its options are `eks/provider`'s (`config`, `image` and the r
 CI's `E2E (kind)` job builds the three plugins and the images, and `eks/e2e`'s `TestPluginsOnKind` dials them over
 the plugin protocol through cluster-providers' runtime on scratch kind clusters: localaws's S3 and SQS from the
 runner, RDS Postgres from the host through the pool, ElastiCache Valkey, and MSK from a Job in the cluster; eks's
-Pod Identity, STS and S3 from a pod's role, an RDS instance from a pod, and outputs of the golden's shape; both
-uninstalled to nothing; then the kind-aws provider making and deleting a cluster of its own. Signature verification of
+Pod Identity, STS and S3 from a pod's role, an RDS instance from a pod, and outputs of the golden's shape; a second
+project's eks add-on with `servicesOnly` in another namespace, which creates nothing outside it (every object the
+cluster lists, compared before and after), serves its own pod's role and bucket, and on Uninstall leaves the cluster
+as it found it, with the first project's pod still reaching STS and S3; both uninstalled to nothing; then the kind-aws provider making and deleting a cluster of its own. Signature verification of
 a published plugin is the host's, and runs once a release has published them. `E2E (eks module)` runs the eks
 module's cluster add-on test on plain kind and cluster-providers' conformance suite against the provider.

@@ -169,6 +169,9 @@ backends:
       provider: kind-aws
 ```
 
+On a cluster several projects share, each project's eks add-on can take `servicesOnly: true` (0.2 and later): it
+installs and removes only that project's data services, in its namespace, and never the cluster add-ons.
+
 A host verifies a plugin before it runs it. kind-compose trusts this organization's plugins once its configuration
 says so:
 

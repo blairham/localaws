@@ -262,7 +262,9 @@ jobs:
   # here, found and dialed over the plugin protocol by cluster-providers'
   # runtime as kind-compose's host does once it has verified a published
   # one. localaws drives S3, SQS, RDS, ElastiCache and MSK; eks gives a pod
-  # Pod Identity, STS, an RDS instance and a bucket; both uninstall to
+  # Pod Identity, STS, an RDS instance and a bucket; a second project's eks
+  # add-on with servicesOnly installs nothing beyond its namespace and its
+  # uninstall leaves the first project's add-ons working; both uninstall to
   # nothing; provider kind-aws makes and deletes a cluster of its own. A run
   # that skipped any case must not pass, so the step requires each pass line.
   e2e-plugins:
@@ -303,6 +305,11 @@ jobs:
                    TestPluginsOnKind/cluster/localaws/engines/msk-kafka \
                    TestPluginsOnKind/cluster/eks/pod-identity-ready TestPluginsOnKind/cluster/eks/outputs \
                    TestPluginsOnKind/cluster/eks/pod-reaches-sts-and-s3 TestPluginsOnKind/cluster/eks/pod-reaches-rds \
+                   TestPluginsOnKind/cluster/services-only \
+                   TestPluginsOnKind/cluster/services-only/installs-nothing-beyond-its-namespace \
+                   TestPluginsOnKind/cluster/services-only/outputs \
+                   TestPluginsOnKind/cluster/services-only/pod-reaches-sts-and-s3 \
+                   TestPluginsOnKind/cluster/services-only/uninstall-leaves-the-other-project \
                    TestPluginsOnKind/cluster/uninstall TestPluginsOnKind/kind-aws; do
             grep -qE -- "--- PASS: $c \(" "$RUNNER_TEMP/e2e.log" || { echo "::error::case $c did not pass"; exit 1; }
           done
