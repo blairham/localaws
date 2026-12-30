@@ -44,6 +44,16 @@ type AddonOptions struct {
 	// Namespace holds the data services' instance. It must not be
 	// kind-aws, the cluster's own.
 	Namespace string `yaml:"namespace" long:"namespace" value-name:"NAME" description:"namespace for the data services (default eks-services)"`
+	// ServicesOnly makes the add-on the data services' instance in
+	// Namespace alone, as a project on a shared cluster has it: Install and
+	// Uninstall never install or remove a cluster add-on (Pod Identity, the
+	// STS, ECR and ALB stand-ins, metrics-server, storage classes,
+	// cert-manager, the kind-aws namespace's instance), and Status reports
+	// the instance alone. The config's cluster sections are ignored; it
+	// must have a data service. A cluster that lacks what the instance
+	// needs cluster-wide (cert-manager for a data service that serves TLS,
+	// CoreDNS) is refused before any change. The outputs are the same.
+	ServicesOnly bool `yaml:"servicesOnly" long:"services-only" description:"install only the data services in the namespace, never the cluster add-ons"`
 }
 
 // Driver returns the eks add-on's driver: [Cluster] with the config's
@@ -94,6 +104,9 @@ func open(o AddonOptions, image string, s cluster.Settings) (*eksAddon, error) {
 		problems = append(problems, "config: "+err.Error())
 	}
 	env := lookupIn(s.Env)
+	if o.ServicesOnly {
+		return openServicesOnly(o, b, err == nil, env, problems)
+	}
 	var whole, svcs *config.File
 	if err == nil {
 		if whole, err = config.Parse(b, env); err != nil {
@@ -116,6 +129,37 @@ func open(o AddonOptions, image string, s cluster.Settings) (*eksAddon, error) {
 		a.services = Services(ServicesOptions{File: svcs, Namespace: o.Namespace})
 	}
 	return a, nil
+}
+
+// openServicesOnly is the add-on with servicesOnly: the services instance
+// of b's data services alone, read as kind-compose reads a kind-aws file's
+// (config.ParseServices, which takes a whole file and ignores its cluster
+// sections). parsed is false when b is no YAML, already a problem.
+func openServicesOnly(
+	o AddonOptions,
+	b []byte,
+	parsed bool,
+	env func(string) string,
+	problems []string,
+) (*eksAddon, error) {
+	var svcs *config.File
+	if parsed {
+		f, err := config.ParseServices(b, env)
+		switch {
+		case err != nil:
+			problems = append(problems, "config: "+err.Error())
+		case !f.HasServices():
+			problems = append(problems, "servicesOnly: config has no rds, elasticache, msk or s3 section to install")
+		default:
+			svcs = f
+		}
+	}
+	if problems != nil {
+		return nil, &cluster.OptionsError{Provider: AddonName, Problems: problems}
+	}
+	return &eksAddon{services: &services{
+		opts: ServicesOptions{File: svcs, Namespace: o.Namespace}, client: client, only: true,
+	}}, nil
 }
 
 // withName is b with name: kind-aws when it has no name.
@@ -143,7 +187,8 @@ func lookupIn(env []string) func(string) string {
 	}
 }
 
-// eksAddon is Cluster, then Services when the config has data services.
+// eksAddon is Cluster, then Services when the config has data services;
+// with servicesOnly, cluster is nil and it is Services alone.
 type eksAddon struct {
 	cluster  addon.Addon
 	services addon.Addon
@@ -173,6 +218,9 @@ func kubernetes(s cluster.Session) error {
 func (a *eksAddon) Install(ctx context.Context, s cluster.Session) (*addon.Status, error) {
 	if err := kubernetes(s); err != nil {
 		return nil, err
+	}
+	if a.cluster == nil {
+		return a.services.Install(ctx, s)
 	}
 	cst, err := a.cluster.Install(ctx, s)
 	if err != nil {
@@ -204,6 +252,9 @@ func (a *eksAddon) Status(ctx context.Context, s cluster.Session) (*addon.Status
 	if err := kubernetes(s); err != nil {
 		return nil, err
 	}
+	if a.cluster == nil {
+		return a.services.Status(ctx, s)
+	}
 	cst, err := a.cluster.Status(ctx, s)
 	if err != nil || a.services == nil {
 		return cst, err
@@ -217,7 +268,8 @@ func (a *eksAddon) Status(ctx context.Context, s cluster.Session) (*addon.Status
 
 // Uninstall implements addon.Addon: the data services, then the cluster
 // add-ons (which refuse while another services instance remains, such as
-// the localaws add-on's engines).
+// the localaws add-on's engines). With servicesOnly it is the data services
+// alone, whatever other instances remain: it removes only its own.
 func (a *eksAddon) Uninstall(ctx context.Context, s cluster.Session) error {
 	if err := kubernetes(s); err != nil {
 		return err
@@ -226,6 +278,9 @@ func (a *eksAddon) Uninstall(ctx context.Context, s cluster.Session) error {
 		if err := a.services.Uninstall(ctx, s); err != nil {
 			return err
 		}
+	}
+	if a.cluster == nil {
+		return nil
 	}
 	return a.cluster.Uninstall(ctx, s)
 }
