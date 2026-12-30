@@ -32,8 +32,10 @@ type fakeKube struct {
 	gw       *gateway.Gateway
 	stack    *fakeStack
 	template string
-	starts   int
-	mu       sync.Mutex
+	// ns is the gateway's namespace when it is not the pack's.
+	ns     string
+	starts int
+	mu     sync.Mutex
 }
 
 func newFakeKube(t *testing.T) (*kube, *fakeKube) {
@@ -75,7 +77,7 @@ func (s *fakeStack) certManager(context.Context) error {
 	return nil
 }
 
-func (s *fakeStack) uninstall(context.Context) error {
+func (s *fakeStack) uninstall(context.Context, string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.uninstalls++
@@ -93,11 +95,15 @@ func (f *fakeKube) stop() {
 func (f *fakeKube) pod(ctx context.Context) *gateway.Gateway {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if _, err := f.c.CoreV1().Namespaces().Get(ctx, namespace, metav1.GetOptions{}); err != nil {
+	ns := namespace
+	if f.ns != "" {
+		ns = f.ns
+	}
+	if _, err := f.c.CoreV1().Namespaces().Get(ctx, ns, metav1.GetOptions{}); err != nil {
 		f.stop()
 		return nil
 	}
-	d, err := f.c.AppsV1().Deployments(namespace).Get(ctx, name, metav1.GetOptions{})
+	d, err := f.c.AppsV1().Deployments(ns).Get(ctx, name, metav1.GetOptions{})
 	if err != nil || len(d.Spec.Template.Spec.Containers) != 1 {
 		f.stop()
 		return nil
@@ -208,6 +214,87 @@ func TestKubeObjects(t *testing.T) {
 	}
 }
 
+// The gateway's S3 auth config: the Secret s3-auth, of which the pack owns
+// only localaws.json, mounted as a directory beside the data volume; a
+// gateway from before them gets both in one roll; Uninstall takes the
+// Secret away.
+func TestKubeS3Auth(t *testing.T) {
+	t.Parallel()
+	k, f := newFakeKube(t)
+	p := packOn(k)
+	ctx := context.Background()
+	if _, err := p.Install(ctx, fakeSession{}, pack.Request{}); err != nil {
+		t.Fatal(err)
+	}
+	secrets := f.c.CoreV1().Secrets(namespace)
+	s, err := secrets.Get(ctx, s3AuthSecret, metav1.GetOptions{})
+	const identity = `{"identities":[{"name":"localaws","accessKeyId":"test","secretAccessKey":"test","admin":true}]}`
+	if err != nil || len(s.Data) != 1 || s.Labels[labelName] != name ||
+		s.Labels["app.kubernetes.io/managed-by"] != managedBy || string(s.Data[s3AuthKey]) != identity {
+		t.Fatalf("Secret %s: %v %+v", s3AuthSecret, err, s)
+	}
+	pod := gatewayPod(ctx, t, f)
+	if !hasVolumes(&pod) || pod.SecurityContext.FSGroup == nil || *pod.SecurityContext.FSGroup != 65532 {
+		t.Fatalf("pod %+v", pod)
+	}
+	if args := strings.Join(pod.Containers[0].Args, " "); !strings.Contains(args,
+		"-data-dir /var/lib/localaws -auth auto -auth-config /etc/localaws/s3-auth/auth.json") {
+		t.Errorf("the gateway runs %q", args)
+	}
+	for _, v := range pod.Volumes {
+		if v.Name == s3AuthVolume && (v.Secret.Optional == nil || !*v.Secret.Optional) {
+			t.Errorf("the Secret's volume is not optional: %+v", v)
+		}
+	}
+	for _, m := range pod.Containers[0].VolumeMounts {
+		if m.Name == s3AuthVolume && (!m.ReadOnly || m.SubPath != "") {
+			t.Errorf("mount %+v, want the whole directory, read-only", m)
+		}
+	}
+
+	// What the eks module wrote stays; localaws.json is the pack's.
+	s.Data["eks-shop.json"], s.Data["auth.json"], s.Data[s3AuthKey] = []byte("{}"), []byte(`{"x":1}`), []byte("changed")
+	s.Data["locked"] = []byte("true")
+	if _, err = secrets.Update(ctx, s, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	starts := f.starts
+	if _, err = p.Install(ctx, fakeSession{}, pack.Request{}); err != nil {
+		t.Fatal(err)
+	}
+	if s, err = secrets.Get(ctx, s3AuthSecret, metav1.GetOptions{}); err != nil || len(s.Data) != 4 ||
+		string(s.Data["auth.json"]) != `{"x":1}` || string(s.Data["eks-shop.json"]) != "{}" ||
+		string(s.Data["locked"]) != "true" || string(s.Data[s3AuthKey]) != s3AuthIdentity {
+		t.Errorf("after a second Install: %v %+v", err, s)
+	}
+	if f.starts != starts {
+		t.Errorf("a second Install rolled the pod (%d starts, was %d)", f.starts, starts)
+	}
+
+	// A gateway installed before the mounts.
+	d, err := f.c.AppsV1().Deployments(namespace).Get(ctx, name, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.Spec.Template.Spec.Volumes, d.Spec.Template.Spec.Containers[0].VolumeMounts = nil, nil
+	if _, err = f.c.AppsV1().Deployments(namespace).Update(ctx, d, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = p.Install(ctx, fakeSession{}, pack.Request{}); err != nil {
+		t.Fatal(err)
+	}
+	if pod = gatewayPod(ctx, t, f); !hasVolumes(&pod) {
+		t.Errorf("the upgrade did not add the volumes: %+v", pod)
+	}
+
+	if err = p.Uninstall(ctx, fakeSession{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = secrets.Get(ctx, s3AuthSecret, metav1.GetOptions{}); err == nil {
+		t.Error("the Secret is still there after Uninstall")
+	}
+}
+
 // engines=true on Kubernetes runs the gateway with -engines kube as its own
 // ServiceAccount, bound to namespaced Roles only; turning it off takes the
 // engines and the Roles away.
@@ -227,7 +314,7 @@ func TestKubeEngines(t *testing.T) {
 	}
 	pod := gatewayPod(ctx, t, f)
 	if args := strings.Join(pod.Containers[0].Args, " "); !strings.Contains(args, "-engines kube") ||
-		pod.ServiceAccountName != serviceAccount {
+		strings.Contains(args, "ports") || pod.ServiceAccountName != serviceAccount {
 		t.Errorf("the gateway runs %q as %q", args, pod.ServiceAccountName)
 	}
 	if _, err := f.c.CoreV1().Namespaces().Get(ctx, enginesNamespace, metav1.GetOptions{}); err != nil {
@@ -283,6 +370,23 @@ func gatewayPod(ctx context.Context, t *testing.T, f *fakeKube) corev1.PodSpec {
 		t.Fatal(err)
 	}
 	return d.Spec.Template.Spec
+}
+
+// The engines' pools reach the gateway as its flags when they are set.
+func TestKubeEnginesPools(t *testing.T) {
+	t.Parallel()
+	k, f := newFakeKube(t)
+	ctx := context.Background()
+	if _, err := packOn(k).Install(ctx, fakeSession{}, pack.Request{Options: map[string]string{
+		"engines": "true", "engines-host-ports": "none", "engines-node-ports": "none",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	args := strings.Join(gatewayPod(ctx, t, f).Containers[0].Args, " ")
+	if !strings.Contains(args, "-engines kube") ||
+		!strings.Contains(args, "-engines-host-ports none -engines-node-ports none") {
+		t.Errorf("the gateway runs %q", args)
+	}
 }
 
 // Without kind-aws's namespace there is no lease to take, and no Role for it.

@@ -15,6 +15,7 @@
 | [reference/services.md](reference/services.md) | Every service and the operations it answers |
 | [reference/pack.md](reference/pack.md) | The AWS pack: its options, what it makes on Kubernetes and Docker, Access, and conformance |
 | [reference/gateway.md](reference/gateway.md) | The gateway binary: its flags, environment and control API |
+| [reference/plugins.md](reference/plugins.md) | The published plugins: the localaws and eks add-ons and the kind-aws provider, their options, outputs and trust |
 
 ## The eks module (kind-aws)
 

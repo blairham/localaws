@@ -25,9 +25,11 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/ssm v1.86.3
 	github.com/aws/aws-sdk-go-v2/service/sts v1.57.4
 	github.com/aws/smithy-go v1.33.0
-	github.com/blairham/cluster-providers v0.11.0
+	github.com/blairham/cluster-providers v0.13.0
+	github.com/blairham/cluster-providers/plugin v0.3.0
 	github.com/blairham/localiam v0.10.1
-	github.com/blairham/stack-spec v0.4.0
+	github.com/blairham/plugin-registry v0.8.0
+	github.com/blairham/stack-spec v0.9.0
 	github.com/localcloud-io/localcloud-aws/eks v0.0.0
 	github.com/localcloud-io/localcloud/pack v0.0.0
 	github.com/twmb/franz-go v1.22.5
@@ -50,8 +52,6 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/signin v1.16.4 // indirect
 	github.com/aws/aws-sdk-go-v2/service/sso v1.41.4 // indirect
 	github.com/aws/aws-sdk-go-v2/service/ssooidc v1.46.4 // indirect
-	github.com/blairham/cluster-providers/plugin v0.3.0 // indirect
-	github.com/blairham/plugin-registry v0.8.0 // indirect
 	github.com/davecgh/go-spew v1.1.2-0.20180830191138-d8f796af33cc // indirect
 	github.com/fatih/color v1.19.0 // indirect
 	github.com/fxamacker/cbor/v2 v2.9.4 // indirect
@@ -82,7 +82,7 @@ require (
 	github.com/vishvananda/netlink v1.3.1 // indirect
 	github.com/vishvananda/netns v0.0.5 // indirect
 	github.com/x448/float16 v0.8.4 // indirect
-	go.yaml.in/yaml/v2 v2.4.4 // indirect
+	go.yaml.in/yaml/v2 v2.4.5 // indirect
 	go.yaml.in/yaml/v3 v3.0.6 // indirect
 	golang.org/x/net v0.64.0 // indirect
 	golang.org/x/oauth2 v0.38.0 // indirect

@@ -207,3 +207,174 @@ jobs:
             web/playwright-report/
             web/test-results/
           retention-days: 14
+
+  # Every plugin this repository publishes (publish-plugin.yml), built for
+  # each platform and published to a local OCI layout with a throwaway key,
+  # as a release publishes them to ghcr.io, so a plugin that stopped building
+  # or publishing is caught before a release.
+  plugin-artifacts:
+    name: Plugin artifacts
+    needs: changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      PLUGIN_REGISTRY: github.com/blairham/plugin-registry/cmd/plugin-registry@v0.8.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.changes.outputs.code == 'true'
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: needs.changes.outputs.code == 'true'
+        with:
+          go-version-file: go.mod
+      - name: Build and publish each plugin to a local layout
+        if: needs.changes.outputs.code == 'true'
+        run: |
+          set -euo pipefail
+          export XDG_CONFIG_HOME="$RUNNER_TEMP/config"
+          go run "$PLUGIN_REGISTRY" dev keygen
+          key="$XDG_CONFIG_HOME/blairham/dev-key.pem"
+          # address:family:module directory:package, as publish-plugin.yml's matrix.
+          for p in cloud/aws/pack:cloud-pack-aws:.:./cmd/pack \
+                   cluster/addon/localaws:cluster-addon:.:./plugins/localaws \
+                   cluster/addon/eks:cluster-addon:eks:./plugins/eks \
+                   cluster/provider/kind-aws:cluster-provider:eks:./plugins/kind-aws; do
+            IFS=: read -r address family dir pkg <<<"$p"
+            name="$(basename "$address")"
+            args=()
+            for os in linux darwin; do
+              for arch in amd64 arm64; do
+                out="$RUNNER_TEMP/dist/$name/$os-$arch/$name"
+                (cd "$dir" && CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" \
+                  go build -trimpath -ldflags='-s -w -X main.Version=v0.0.0' -o "$out" "$pkg")
+                args+=("-binary=$os/$arch=$out")
+              done
+            done
+            go run "$PLUGIN_REGISTRY" publish -to="oci-layout://$RUNNER_TEMP/layout" \
+              -address="localcloud-io/$address" -family="$family" -version=0.0.0 -protocol=1 \
+              -dev-key="$key" "${args[@]}" | tee "$RUNNER_TEMP/$name.log"
+            grep -q '^Published ' "$RUNNER_TEMP/$name.log"
+          done
+
+  # The three cluster-providers plugins end to end, on scratch kind clusters
+  # in the runner's docker (eks/e2e/plugins_test.go): the binaries built
+  # here, found and dialed over the plugin protocol by cluster-providers'
+  # runtime as kind-compose's host does once it has verified a published
+  # one. localaws drives S3, SQS, RDS, ElastiCache and MSK; eks gives a pod
+  # Pod Identity, STS, an RDS instance and a bucket; both uninstall to
+  # nothing; provider kind-aws makes and deletes a cluster of its own. A run
+  # that skipped any case must not pass, so the step requires each pass line.
+  e2e-plugins:
+    name: E2E (kind)
+    needs: changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.changes.outputs.code == 'true'
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: needs.changes.outputs.code == 'true'
+        with:
+          go-version-file: go.mod
+      # Room for two kind clusters' images and the engines'.
+      - name: Free disk space
+        if: needs.changes.outputs.code == 'true'
+        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/share/boost && df -h /
+      - name: Build the images and the plugins
+        if: needs.changes.outputs.code == 'true'
+        run: make image image-eks plugins
+      - name: The plugins on kind
+        if: needs.changes.outputs.code == 'true'
+        working-directory: eks
+        env:
+          LOCALCLOUD_EKS_E2E: '1'
+          LOCALCLOUD_PLUGINS_E2E_DIR: ${{ github.workspace }}/dist/plugins
+        run: |
+          set -euo pipefail
+          go test ./e2e -run '^TestPluginsOnKind$' -count=1 -v -timeout 80m 2>&1 | tee "$RUNNER_TEMP/e2e.log"
+          echo "pass lines: $(grep -c -- '--- PASS' "$RUNNER_TEMP/e2e.log" || true)"
+          for c in TestPluginsOnKind \
+                   TestPluginsOnKind/cluster/localaws/s3 TestPluginsOnKind/cluster/localaws/sqs \
+                   TestPluginsOnKind/cluster/localaws/engines/rds-postgres \
+                   TestPluginsOnKind/cluster/localaws/engines/elasticache-valkey \
+                   TestPluginsOnKind/cluster/localaws/engines/msk-kafka \
+                   TestPluginsOnKind/cluster/eks/pod-identity-ready TestPluginsOnKind/cluster/eks/outputs \
+                   TestPluginsOnKind/cluster/eks/pod-reaches-sts-and-s3 TestPluginsOnKind/cluster/eks/pod-reaches-rds \
+                   TestPluginsOnKind/cluster/uninstall TestPluginsOnKind/kind-aws; do
+            grep -qE -- "--- PASS: $c \(" "$RUNNER_TEMP/e2e.log" || { echo "::error::case $c did not pass"; exit 1; }
+          done
+          # Nothing the run made may outlive it.
+          if [ -n "$(docker ps -aq --filter name=scratch-lca-e2e)" ]; then
+            echo "::error::containers of the scratch clusters remain"
+            docker ps -a --filter name=scratch-lca-e2e
+            exit 1
+          fi
+      - name: Show what is left when it fails
+        if: failure() && needs.changes.outputs.code == 'true'
+        run: |
+          df -h /
+          docker ps -a
+
+  # The eks module's own real-cluster tests, as kind-aws's E2E workflow ran
+  # them: the cluster add-ons on a plain kind cluster, the S3 stand-in alone
+  # and sharing the localaws add-on's S3 (TestS3OnPlainKind), and
+  # cluster-providers' conformance suite against the kind-aws provider. Each
+  # makes and deletes its scratch cluster, and each must pass, not skip.
+  e2e-eks:
+    name: E2E (eks module)
+    needs: changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      # TestClusterAddonOnPlainKind makes its cluster with the kind CLI; the
+      # provider uses the kind library go.mod pins, and this matches it.
+      KIND_VERSION: v0.33.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.changes.outputs.code == 'true'
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: needs.changes.outputs.code == 'true'
+        with:
+          go-version-file: go.mod
+      # From source at a tag, so the Go checksum database vouches for it.
+      - name: Install kind
+        if: needs.changes.outputs.code == 'true'
+        run: |
+          set -euo pipefail
+          bin="$RUNNER_TEMP/bin"
+          mkdir -p "$bin"
+          GOBIN="$bin" go install "sigs.k8s.io/kind@$KIND_VERSION"
+          echo "$bin" >> "$GITHUB_PATH"
+      # The eks image, and the gateway's: the eks module's S3 stand-in runs it.
+      - name: Build the images
+        if: needs.changes.outputs.code == 'true'
+        run: make image image-eks
+      - name: The cluster add-ons and S3 on plain kind, and the provider's conformance
+        if: needs.changes.outputs.code == 'true'
+        working-directory: eks
+        env:
+          LOCALCLOUD_EKS_E2E: '1'
+        run: |
+          set -euo pipefail
+          go test ./e2e ./provider -run '^(TestClusterAddonOnPlainKind|TestS3OnPlainKind|TestConformance)$' \
+            -count=1 -v -timeout 80m 2>&1 | tee "$RUNNER_TEMP/e2e.log"
+          echo "pass lines: $(grep -c -- '--- PASS' "$RUNNER_TEMP/e2e.log" || true)"
+          for c in TestClusterAddonOnPlainKind TestS3OnPlainKind TestConformance; do
+            grep -qE -- "^--- PASS: $c \(" "$RUNNER_TEMP/e2e.log" || { echo "::error::$c did not pass"; exit 1; }
+          done
+          if [ -n "$(docker ps -aq --filter name=scratch-lca-e2e)" ]; then
+            echo "::error::containers of the scratch clusters remain"
+            docker ps -a --filter name=scratch-lca-e2e
+            exit 1
+          fi
+      - name: Show what is left when it fails
+        if: failure() && needs.changes.outputs.code == 'true'
+        run: |
+          df -h /
+          kind get clusters
+          docker ps -a

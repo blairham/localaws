@@ -76,8 +76,12 @@ func (l *localAWS) target() string {
 	return fmt.Sprintf("%s.%s.svc.cluster.local:%d", localawsGateway, l.Namespace, localawsPort)
 }
 
-// localawsSelector is the add-on's gateway pod, as awspack labels it.
-const localawsSelector = "app.kubernetes.io/name=" + localawsGateway + ",app.kubernetes.io/managed-by=localcloud"
+// localawsSelector is the add-on's gateway pod, as awspack labels it. Its
+// managed-by label is the pack's (localcloud) or, for the localaws add-on,
+// the owner of the host that installed it (cluster-providers' owner label is
+// the same key), so the selector leaves it out: the Deployment's name, its
+// name label and the s3-auth Secret with localaws.json are what mark it.
+const localawsSelector = "app.kubernetes.io/name=" + localawsGateway
 
 // fragmentKey is an instance's fragment in the Secret.
 func fragmentKey(ns string) string { return "eks-" + ns + ".json" }
@@ -96,7 +100,7 @@ func findLocalAWS(ctx context.Context, c *kube.Client, ns string) (*localAWS, bo
 		return nil, false, nil
 	case err != nil:
 		return nil, false, err
-	case d.Labels["app.kubernetes.io/name"] != localawsGateway || d.Labels[managedByLabel] != "localcloud":
+	case d.Labels["app.kubernetes.io/name"] != localawsGateway || d.Labels[managedByLabel] == "":
 		return nil, false, nil
 	}
 	s, err := c.CS.CoreV1().Secrets(ns).Get(ctx, LocalAWSAuthSecret, metav1.GetOptions{})

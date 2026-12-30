@@ -73,11 +73,21 @@ type leaseOptions struct {
 // does not exist.
 var errNoLeaseNamespace = errors.New("the cluster has no " + Namespace + " namespace")
 
+// errLeaseNotGranted is the lease's create forbidden to the caller. The
+// API server authorizes before it looks for the namespace, so an identity
+// granted the lease only where kind-aws's namespace was (the AWS pack's
+// gateway, given its Role when the namespace exists) is refused rather
+// than told the namespace is missing; and it is also refused when kind-aws
+// arrived after the grant was made.
+var errLeaseNotGranted = errors.New("the " + Namespace + "/" + associationsLease + " lease is not granted")
+
 // WithAssociationsLease runs change holding the associations lease, as
 // kind-aws's own installs and association changes do, for a long-running
 // process (eks/engines' driver in the gateway): it installs no signal
 // handler, and on a cluster without kind-aws's namespace, where no kind-aws
-// change can run, it runs change without the lease.
+// change can run, it runs change without the lease. So it does when the
+// caller is not granted the lease (errLeaseNotGranted): the namespace is
+// missing, or kind-aws came after the caller's grant was made.
 func WithAssociationsLease(ctx context.Context, w io.Writer, c *kube.Client, change func(context.Context) error) error {
 	return holdLease(ctx, w, c, leaseOptions{optional: true}, change)
 }
@@ -98,7 +108,7 @@ func holdLease(
 	// Also after a failed acquire: a canceled request may have taken it.
 	defer l.release(context.WithoutCancel(ctx))
 	err := l.acquire(ctx, w)
-	if o.optional && errors.Is(err, errNoLeaseNamespace) {
+	if o.optional && (errors.Is(err, errNoLeaseNamespace) || errors.Is(err, errLeaseNotGranted)) {
 		return change(ctx)
 	}
 	if err == nil {
@@ -167,6 +177,9 @@ func (l *associationsLock) tryAcquire(ctx context.Context) (took bool, busy *coo
 	if apierrors.IsNotFound(err) {
 		// A namespaced create is not found only for its namespace.
 		return false, nil, fmt.Errorf("%w: %w", errNoLeaseNamespace, err)
+	}
+	if apierrors.IsForbidden(err) {
+		return false, nil, fmt.Errorf("%w: %w", errLeaseNotGranted, err)
 	}
 	if !apierrors.IsAlreadyExists(err) {
 		return err == nil, nil, err

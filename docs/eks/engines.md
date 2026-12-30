@@ -52,7 +52,8 @@ selector and target port.
 
 The pools are mapped one for one: NodePort `30510 + i` is host port `4510 + i`, which localcloud maps from the kind
 node when it creates the cluster. Each endpoint takes the lowest free NodePort and keeps it while the engine
-lives; when the pool is spent, an engine still runs, reached in the cluster only. The endpoint the gateway reports
+lives; when the pool is spent, an engine still runs, reached in the cluster only. `none` for both pools turns the
+host pool off: no NodePort Service is made, and every engine is reached in the cluster only. The endpoint the gateway reports
 keeps the AWS name and the engine's port, for in-cluster clients. The host address is in the engine's
 `Status.Message` (`<name>:<port> from the host at 127.0.0.1:4510`, and `Status.HostPorts` in the eks module), for
 `localcloud status` to show.

@@ -59,6 +59,14 @@ func TestFindLocalAWS(t *testing.T) {
 		la.target() != "gateway.aws.svc.cluster.local:4566" {
 		t.Errorf("named namespace: %+v %v %v", la, ok, err)
 	}
+	// The localaws add-on labels its objects managed-by its host's owner,
+	// cluster-providers' owner label, rather than the pack's localcloud.
+	owned := localawsObjects(DefaultLocalAWSNamespace, true)
+	owned[0].(*appsv1.Deployment).Labels[managedByLabel] = "kind-compose" //nolint:forcetypeassert // made above
+	c = &kube.Client{CS: fake.NewClientset(owned...)}
+	if _, ok, err := findLocalAWS(ctx, c, ""); err != nil || !ok {
+		t.Errorf("the add-on installed by a host: %v %v", ok, err)
+	}
 	c = &kube.Client{CS: fake.NewClientset(localawsObjects(DefaultLocalAWSNamespace, false)...)}
 	if _, _, err := findLocalAWS(ctx, c, ""); err == nil || !strings.Contains(err.Error(), "upgrade") {
 		t.Errorf("an add-on without the Secret: %v", err)

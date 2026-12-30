@@ -141,9 +141,9 @@ func parse(args []string, stderr io.Writer) (config, error) {
 		"where the host reaches -engines-host-ports, for the addresses -engines kube reports")
 	c.hostPorts, c.nodePorts = kubeengines.DefaultHostPorts, kubeengines.DefaultNodePorts
 	fs.Var(portRangeFlag{&c.hostPorts}, "engines-host-ports",
-		"the host ports the cluster's node maps to -engines-node-ports, one for one")
+		"the host ports the cluster's node maps to -engines-node-ports, one for one (none: no host pool)")
 	fs.Var(portRangeFlag{&c.nodePorts}, "engines-node-ports",
-		"the NodePorts -engines kube gives the engines' endpoints, one each")
+		"the NodePorts -engines kube gives the engines' endpoints, one each (none: no host pool)")
 	fs.StringVar(&c.dockerSocket, "docker-socket", envOr("LOCALAWS_DOCKER_SOCKET", enginesdocker.DefaultSocket),
 		"the Docker daemon's unix socket, for -engines docker")
 	fs.StringVar(&c.enginesOwner, "engines-owner", envOr("LOCALAWS_ENGINES_OWNER", ""),

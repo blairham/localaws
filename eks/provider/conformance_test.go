@@ -39,7 +39,7 @@ func TestConformance(t *testing.T) {
 
 	conformance.Provider(t, conformance.Harness{
 		Driver:   provider.Driver(),
-		Ref:      cluster.Ref{Name: "kacp"},
+		Ref:      cluster.Ref{Name: "scratch-lca-e2e-cp"},
 		Settings: cluster.Settings{Owner: "conformance", StateDir: t.TempDir()},
 		Grant: cluster.Grant{
 			Namespace:      "default",

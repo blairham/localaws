@@ -25,18 +25,31 @@ var (
 	DefaultNodePorts = PortRange{First: 30510, Last: 30559}
 )
 
-// ParsePortRange reads first-last, as 4510-4559.
+// NoPorts is the empty pool, "none": no endpoint gets a NodePort, so every
+// engine is reached in the cluster only. Its Size is 0, so the host and
+// node pools must both be none.
+var NoPorts = PortRange{First: -1, Last: -2}
+
+// ParsePortRange reads first-last, as 4510-4559, or none ([NoPorts]).
 func ParsePortRange(s string) (PortRange, error) {
+	if strings.TrimSpace(s) == "none" {
+		return NoPorts, nil
+	}
 	a, b, ok := strings.Cut(s, "-")
 	first, err1 := strconv.ParseUint(strings.TrimSpace(a), 10, 16)
 	last, err2 := strconv.ParseUint(strings.TrimSpace(b), 10, 16)
 	if !ok || err1 != nil || err2 != nil || first == 0 || last < first {
-		return PortRange{}, fmt.Errorf("port range %q: want first-last, as 4510-4559", s)
+		return PortRange{}, fmt.Errorf("port range %q: want first-last, as 4510-4559, or none", s)
 	}
 	return PortRange{First: int32(first), Last: int32(last)}, nil //nolint:gosec // parsed as 16 bits
 }
 
-func (r PortRange) String() string { return itoa(r.First) + "-" + itoa(r.Last) }
+func (r PortRange) String() string {
+	if r == NoPorts {
+		return "none"
+	}
+	return itoa(r.First) + "-" + itoa(r.Last)
+}
 
 // Size is how many ports the range holds.
 func (r PortRange) Size() int { return int(r.Last-r.First) + 1 }

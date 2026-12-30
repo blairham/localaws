@@ -42,6 +42,7 @@ import (
 	"github.com/blairham/stack-spec/engine"
 	"github.com/localcloud-io/localcloud/pack"
 
+	kubeengines "github.com/localcloud-io/localcloud-aws/eks/engines"
 	"github.com/localcloud-io/localcloud-aws/internal/gateway"
 )
 
@@ -60,12 +61,47 @@ const (
 	// Region and the credentials are what Access tells clients; the gateway
 	// accepts any credentials and serves every region.
 	Region = "us-east-1"
+	// credential is the access key and secret clients are told to use.
+	credential = "test"
 )
 
 // Options are the Install options the pack takes; see the package doc.
-var Options = []string{"image", optPort, "endpoint", "node-port", "engines"}
+var Options = []string{"image", optPort, "endpoint", "node-port", "engines", optHostPorts, optNodePorts}
 
-const optPort = "port"
+const (
+	optPort      = "port"
+	optHostPorts = "engines-host-ports"
+	optNodePorts = "engines-node-ports"
+)
+
+// enginePools checks the engines' host and NodePort pools as the gateway's
+// -engines-host-ports and -engines-node-ports do ("first-last", or none),
+// an empty one being the gateway's default, and returns them in the
+// gateway's form: empty for a default, so the gateway's own applies.
+func enginePools(host, node string) (string, string, error) {
+	h, n := kubeengines.DefaultHostPorts, kubeengines.DefaultNodePorts
+	var err error
+	if host != "" {
+		if h, err = kubeengines.ParsePortRange(host); err != nil {
+			return "", "", fmt.Errorf("awspack: option %s: %w", optHostPorts, err)
+		}
+	}
+	if node != "" {
+		if n, err = kubeengines.ParsePortRange(node); err != nil {
+			return "", "", fmt.Errorf("awspack: option %s: %w", optNodePorts, err)
+		}
+	}
+	if h.Size() != n.Size() {
+		return "", "", fmt.Errorf("awspack: options %s %s and %s %s differ in size", optHostPorts, h, optNodePorts, n)
+	}
+	if host != "" {
+		host = h.String()
+	}
+	if node != "" {
+		node = n.String()
+	}
+	return host, node, nil
+}
 
 var descriptions = map[string]string{
 	"dynamodb":       "DynamoDB tables, items, queries and transactions",
@@ -126,6 +162,15 @@ type spec struct {
 	// daemon (the gateway's -engines docker, with the socket mounted), or
 	// in the cluster (-engines kube).
 	Engines bool
+	// HostPorts and NodePorts are the engines' host port and NodePort
+	// pools on Kubernetes (-engines-host-ports, -engines-node-ports):
+	// "first-last" or "none", empty for the gateway's defaults.
+	HostPorts, NodePorts string
+	// Storage is the size of the gateway's data volume as a
+	// PersistentVolumeClaim (the localaws add-on's storage option), so S3
+	// keeps its objects across a new pod; empty is an emptyDir, kept only
+	// while the pod lives.
+	Storage string
 }
 
 func backendFor(ctx context.Context, s cluster.Session) (backend, error) {
@@ -188,9 +233,17 @@ func (p *Pack) specFor(r pack.Request) (spec, error) {
 				return sp, fmt.Errorf("awspack: option engines=%q: true or false", v)
 			}
 			sp.Engines = b
+		case optHostPorts:
+			sp.HostPorts = v
+		case optNodePorts:
+			sp.NodePorts = v
 		default:
 			return sp, fmt.Errorf("awspack: no option %q (%s)", k, strings.Join(Options, ", "))
 		}
+	}
+	var err error
+	if sp.HostPorts, sp.NodePorts, err = enginePools(sp.HostPorts, sp.NodePorts); err != nil {
+		return sp, err
 	}
 	if sp.Image == "" {
 		return sp, errors.New("awspack: option image is empty")
@@ -232,13 +285,21 @@ func (p *Pack) Install(ctx context.Context, s cluster.Session, r pack.Request) (
 	if err != nil {
 		return pack.Status{}, err
 	}
-	err = b.ensure(ctx, sp)
-	if err != nil {
+	if err := apply(ctx, b, sp, p.poll); err != nil {
 		return pack.Status{}, err
 	}
-	running, err := p.ready(ctx, b)
+	return p.Status(ctx, s)
+}
+
+// apply runs the gateway on b as sp says, waits for it to answer, and
+// changes the services it runs to sp's.
+func apply(ctx context.Context, b backend, sp spec, poll time.Duration) error {
+	if err := b.ensure(ctx, sp); err != nil {
+		return err
+	}
+	running, err := ready(ctx, b, poll)
 	if err != nil {
-		return pack.Status{}, err
+		return err
 	}
 	var change gateway.ServiceChange
 	for _, name := range gateway.Services {
@@ -252,15 +313,15 @@ func (p *Pack) Install(ctx context.Context, s cluster.Session, r pack.Request) (
 	}
 	if len(change.Enable)+len(change.Disable) > 0 {
 		if err := postJSON(ctx, b, "/_localaws/services", change); err != nil {
-			return pack.Status{}, fmt.Errorf("awspack: changing the services: %w", err)
+			return fmt.Errorf("awspack: changing the services: %w", err)
 		}
 	}
-	return p.Status(ctx, s)
+	return nil
 }
 
 // ready waits for the gateway to answer its health check and returns the
 // services it runs.
-func (p *Pack) ready(ctx context.Context, b backend) ([]string, error) {
+func ready(ctx context.Context, b backend, poll time.Duration) ([]string, error) {
 	for {
 		h, err := health(ctx, b)
 		if err == nil {
@@ -269,7 +330,7 @@ func (p *Pack) ready(ctx context.Context, b backend) ([]string, error) {
 		select {
 		case <-ctx.Done():
 			return nil, fmt.Errorf("awspack: the gateway never answered: %w", err)
-		case <-time.After(p.poll):
+		case <-time.After(poll):
 		}
 	}
 }
@@ -338,8 +399,8 @@ func (p *Pack) Access(ctx context.Context, s cluster.Session) (pack.Access, erro
 		"AWS_ENDPOINT_URL":      sp.Endpoint,
 		"AWS_REGION":            Region,
 		"AWS_DEFAULT_REGION":    Region,
-		"AWS_ACCESS_KEY_ID":     "test",
-		"AWS_SECRET_ACCESS_KEY": "test",
+		"AWS_ACCESS_KEY_ID":     credential,
+		"AWS_SECRET_ACCESS_KEY": credential,
 	}}, nil
 }
 

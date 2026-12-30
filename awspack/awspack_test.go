@@ -187,11 +187,36 @@ func TestSpecFor(t *testing.T) {
 		len(sp.Services) != len(gateway.Services) {
 		t.Fatalf("spec %+v", sp)
 	}
+	if sp.HostPorts != "" || sp.NodePorts != "" {
+		t.Errorf("default pools %q %q, want the gateway's (empty)", sp.HostPorts, sp.NodePorts)
+	}
+	for opts, want := range map[[2]string][2]string{
+		{"5000-5009", "31000-31009"}: {"5000-5009", "31000-31009"},
+		{" 5000-5049 ", ""}:          {"5000-5049", ""}, // the same size as the default NodePorts
+		{"none", "none"}:             {"none", "none"},
+	} {
+		o := map[string]string{}
+		if opts[0] != "" {
+			o["engines-host-ports"] = opts[0]
+		}
+		if opts[1] != "" {
+			o["engines-node-ports"] = opts[1]
+		}
+		sp, err = p.specFor(pack.Request{Options: o})
+		if err != nil || sp.HostPorts != want[0] || sp.NodePorts != want[1] {
+			t.Errorf("pools %q: %q %q, %v; want %q", opts, sp.HostPorts, sp.NodePorts, err, want)
+		}
+	}
 	for name, r := range map[string]pack.Request{
-		"unknown option":  {Options: map[string]string{"color": "blue"}},
-		"port not a port": {Options: map[string]string{"port": "70000"}},
-		"empty image":     {Options: map[string]string{"image": ""}},
-		"unknown service": {Services: []string{"glacier"}},
+		"unknown option":        {Options: map[string]string{"color": "blue"}},
+		"port not a port":       {Options: map[string]string{"port": "70000"}},
+		"host pool not a range": {Options: map[string]string{"engines-host-ports": "4510"}},
+		"node pool backwards":   {Options: map[string]string{"engines-node-ports": "30559-30510"}},
+		"pools differ in size":  {Options: map[string]string{"engines-host-ports": "5000-5001"}},
+		"one pool none":         {Options: map[string]string{"engines-host-ports": "none"}},
+		"none and a range":      {Options: map[string]string{"engines-host-ports": "none", "engines-node-ports": "30510-30511"}},
+		"empty image":           {Options: map[string]string{"image": ""}},
+		"unknown service":       {Services: []string{"glacier"}},
 	} {
 		if _, err := p.specFor(r); err == nil {
 			t.Errorf("%s: accepted", name)

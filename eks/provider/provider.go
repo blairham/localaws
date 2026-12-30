@@ -85,12 +85,18 @@ type Options struct {
 // Driver returns the driver that registers the provider.
 func Driver() cluster.Driver { return driver{} }
 
-type driver struct{}
+// DriverWithImage is Driver, using image when the options name none instead
+// of the image of the eks module version in the build: for a program, such
+// as the kind-aws plugin, that knows its release version only from its own
+// build flags.
+func DriverWithImage(image string) cluster.Driver { return driver{image: image} }
+
+type driver struct{ image string }
 
 func (driver) Name() string { return Name() }
 func (driver) Options() any { return &Options{} }
 
-func (driver) Open(_ context.Context, options any, s cluster.Settings) (cluster.Provider, error) {
+func (d driver) Open(_ context.Context, options any, s cluster.Settings) (cluster.Provider, error) {
 	o, ok := options.(*Options)
 	if !ok || o == nil {
 		return nil, &cluster.OptionsError{
@@ -98,7 +104,11 @@ func (driver) Open(_ context.Context, options any, s cluster.Settings) (cluster.
 			Problems: []string{fmt.Sprintf("options are %T, want *provider.Options", options)},
 		}
 	}
-	return New(*o, s)
+	opts := *o
+	if opts.Image == "" {
+		opts.Image = d.image
+	}
+	return New(opts, s)
 }
 
 // New returns the provider. Settings need an owner and a StateDir, which

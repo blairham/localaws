@@ -58,8 +58,9 @@ changed association or grant restarts nothing, and `services install` waits unti
 in its health before it creates the buckets. Buckets are created through the S3 API with the admin's keys (one that
 exists already is fine), then listed, and each must be there. On a kind-aws cluster the webhook creates them.
 
-**One S3 per cluster.** When the cluster has the localaws add-on (the `gateway` Deployment that localcloud's AWS pack
-labels `app.kubernetes.io/managed-by=localcloud`, in `localcloud-aws`, or in `s3.localawsNamespace`), no S3 of ours
+**One S3 per cluster.** When the cluster has the localaws add-on (the `gateway` Deployment labeled `app.kubernetes.io/name=gateway`
+and managed by localcloud's AWS pack or by the host that installed the add-on, beside the `s3-auth` Secret with
+`localaws.json`, in `localcloud-aws`, or in `s3.localawsNamespace`), no S3 of ours
 runs: that gateway's S3 serves every bucket, and buckets made through either endpoint are seen through the other. The
 `s3` Service stays as it is (same name, port and load balancer, so `AWS_ENDPOINT_URL_S3` and the outputs do not
 change), and the `s3` Deployment becomes the gateway image's `forward` to the add-on's gateway. Each instance's auth
