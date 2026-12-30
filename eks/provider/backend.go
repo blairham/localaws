@@ -29,9 +29,9 @@ type backend interface {
 	List() ([]string, error)
 	// Create makes the kind cluster f describes, writing its kubeconfig to
 	// kubeconfig, and installs kind-aws's add-ons from image.
-	Create(ctx context.Context, f *config.File, kubeconfig, image string) error
+	Create(ctx context.Context, f *config.File, kubeconfig, image string, o lifecycle.InstallOptions) error
 	// Install installs the add-ons on the existing cluster.
-	Install(ctx context.Context, f *config.File, kubeconfig, image string) error
+	Install(ctx context.Context, f *config.File, kubeconfig, image string, o lifecycle.InstallOptions) error
 	// Delete deletes the cluster, its kubeconfig and the containers beside
 	// it.
 	Delete(ctx context.Context, f *config.File, kubeconfig string) error
@@ -73,21 +73,31 @@ func (kindBackend) ListNodes(name string) ([]string, error) {
 	return append(control, workers...), nil
 }
 
-func (kindBackend) Create(ctx context.Context, f *config.File, kubeconfig, image string) error {
+func (kindBackend) Create(
+	ctx context.Context,
+	f *config.File,
+	kubeconfig, image string,
+	o lifecycle.InstallOptions,
+) error {
 	cl := kacluster.NewQuiet(f, kubeconfig)
 	if err := cl.Create(io.Discard); err != nil {
 		return err
 	}
-	_, err := lifecycle.Install(ctx, io.Discard, f, cl, image)
+	_, err := lifecycle.Install(ctx, io.Discard, f, cl, image, o)
 	return err
 }
 
-func (kindBackend) Install(ctx context.Context, f *config.File, kubeconfig, image string) error {
+func (kindBackend) Install(
+	ctx context.Context,
+	f *config.File,
+	kubeconfig, image string,
+	o lifecycle.InstallOptions,
+) error {
 	cl := kacluster.NewQuiet(f, kubeconfig)
 	if err := cl.Create(io.Discard); err != nil { // rewrites the kubeconfig
 		return err
 	}
-	_, err := lifecycle.Install(ctx, io.Discard, f, cl, image)
+	_, err := lifecycle.Install(ctx, io.Discard, f, cl, image, o)
 	return err
 }
 

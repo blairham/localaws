@@ -44,7 +44,10 @@ type fakeBackend struct {
 	calls     []string
 	// created is the file each cluster was made from.
 	created map[string]*config.File
-	mu      sync.Mutex
+	// certManager is whether each cluster's last install was asked for
+	// cert-manager whatever its file.
+	certManager map[string]bool
+	mu          sync.Mutex
 }
 
 func newFakeBackend(t *testing.T, names ...string) *fakeBackend {
@@ -77,7 +80,12 @@ func (b *fakeBackend) List() ([]string, error) {
 	return names, nil
 }
 
-func (b *fakeBackend) Create(ctx context.Context, f *config.File, kubeconfig, image string) error {
+func (b *fakeBackend) Create(
+	ctx context.Context,
+	f *config.File,
+	kubeconfig, image string,
+	o lifecycle.InstallOptions,
+) error {
 	b.record("create " + f.ClusterName())
 	if b.created == nil {
 		b.created = map[string]*config.File{}
@@ -90,11 +98,20 @@ func (b *fakeBackend) Create(ctx context.Context, f *config.File, kubeconfig, im
 		}
 	}
 	b.add(f.ClusterName())
-	return b.Install(ctx, f, kubeconfig, image)
+	return b.Install(ctx, f, kubeconfig, image, o)
 }
 
-func (b *fakeBackend) Install(ctx context.Context, f *config.File, _, image string) error {
+func (b *fakeBackend) Install(
+	ctx context.Context,
+	f *config.File,
+	_, image string,
+	o lifecycle.InstallOptions,
+) error {
 	b.record("install " + f.ClusterName())
+	if b.certManager == nil {
+		b.certManager = map[string]bool{}
+	}
+	b.certManager[f.ClusterName()] = o.CertManager
 	raw, err := json.Marshal(map[string]any{"file": f, "image": image})
 	if err != nil {
 		return err
@@ -231,6 +248,64 @@ func TestEnsureFinishesAnInterruptedInstall(t *testing.T) {
 	}
 	if info.Capabilities.WorkloadIdentity == nil {
 		t.Error("the installed cluster reports no workload identity")
+	}
+	// No creation record (a release before it made the cluster): no
+	// cert-manager beyond what its file asks for.
+	if b.certManager["web"] {
+		t.Error("a cluster with no creation record was installed with cert-manager")
+	}
+}
+
+// A cluster the provider made whose install was interrupted gets
+// cert-manager when the next Ensure finishes it.
+func TestEnsureFinishingAnInstallOfItsOwnClusterInstallsCertManager(t *testing.T) {
+	b := newFakeBackend(t, "web")
+	p := testProvider(t, b)
+	if err := p.mark("web"); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.markCreated("web"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Ensure(t.Context(), cluster.Request{Ref: cluster.Ref{Name: "web"}}); err != nil {
+		t.Fatal(err)
+	}
+	if !b.certManager["web"] {
+		t.Error("finishing the install of a cluster the provider made: no cert-manager")
+	}
+}
+
+// An adopted cluster never gets cert-manager from the provider: adopting
+// installs nothing, and a later Ensure that installs the add-ons (none
+// finished on it) leaves cert-manager to its file, even when another
+// owner's creation record was there.
+func TestAdoptDoesNotInstallCertManager(t *testing.T) {
+	b := newFakeBackend(t, "theirs")
+	p := testProvider(t, b)
+	if err := os.MkdirAll(p.dir("theirs"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p.ownerFile("theirs"), []byte("someone-else\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.markCreated("theirs"); err != nil {
+		t.Fatal(err)
+	}
+	ref := cluster.Ref{Name: "theirs"}
+	if _, err := p.Ensure(t.Context(), cluster.Request{Ref: ref, Adopt: true}); err != nil {
+		t.Fatal(err)
+	}
+	if len(b.calls) != 0 {
+		t.Errorf("adopting: calls = %v, want none", b.calls)
+	}
+	if _, err := p.Ensure(t.Context(), cluster.Request{Ref: ref}); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"install theirs"}; !slices.Equal(b.calls, want) {
+		t.Fatalf("calls = %v, want %v", b.calls, want)
+	}
+	if b.certManager["theirs"] {
+		t.Error("an adopted cluster was installed with cert-manager")
 	}
 }
 

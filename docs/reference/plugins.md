@@ -103,8 +103,9 @@ kind-compose installs a kind-aws file's data services into a project's namespace
 - What the instance would otherwise install cluster-wide is refused with `*cluster.UnsupportedError`, before any
   change, naming what is missing: cert-manager, when a data service serves TLS (any RDS for PostgreSQL, RDS with IAM
   authentication, ElastiCache with transit encryption, MSK with a TLS listener), and CoreDNS (the `coredns` ConfigMap
-  in `kube-system`). Install cert-manager on the cluster, or install the eks add-on without `servicesOnly` once,
-  first.
+  in `kube-system`). A cluster the `kind-aws` provider made has cert-manager (below) since 0.3. On a cluster or
+  vcluster a project adopts, install cert-manager first ([its installation docs](https://cert-manager.io/docs/installation/)),
+  or install the eks add-on without `servicesOnly` once; the refusal says so and links those docs.
 - Outside its namespace the instance changes only its own share of what instances share: its section of CoreDNS's
   configuration (and the restart that loads it), its Pod Identity associations (and the cluster's session key) in
   the `pod-identity` Secret when the cluster has kind-aws's Pod Identity, and its S3 identities in the localaws
@@ -126,6 +127,17 @@ The eks module's provider (`eks/provider`) under the name `kind-aws`: a kind clu
 add-ons installed. Its options are `eks/provider`'s (`config`, `image` and the rest its `Options` type lists);
 `image` defaults to the eks image of the plugin's version.
 
+- **cert-manager** (since 0.3): a cluster the provider creates always gets cert-manager (the release kind-aws
+  embeds, applied with kind-aws's field manager), whatever its `config` asks for: with or without an `alb:`
+  section, and with `clusterOnly`, which leaves the data services (and the CA they need) to a project's eks add-on
+  with `servicesOnly`. That add-on installs nothing cluster-wide, so it finds cert-manager there for any RDS for
+  PostgreSQL, RDS with IAM authentication, ElastiCache with transit encryption or MSK with a TLS listener. A config
+  that needs the kind-aws CA (an ALB, or a data service that serves TLS) installs cert-manager and the CA as before.
+  When the cluster already runs another cert-manager, that one is used.
+- A cluster the provider **adopts** (`Adopt`, a kind cluster it did not make) gets no cert-manager from it, then or
+  on a later Ensure; nor does a cluster a release before 0.3 made. Only kind-aws's own uninstall removes a
+  cert-manager kind-aws applied.
+
 ## Proof
 
 CI's `E2E (kind)` job builds the three plugins and the images, and `eks/e2e`'s `TestPluginsOnKind` dials them over
@@ -134,6 +146,8 @@ runner, RDS Postgres from the host through the pool, ElastiCache Valkey, and MSK
 Pod Identity, STS and S3 from a pod's role, an RDS instance from a pod, and outputs of the golden's shape; a second
 project's eks add-on with `servicesOnly` in another namespace, which creates nothing outside it (every object the
 cluster lists, compared before and after), serves its own pod's role and bucket, and on Uninstall leaves the cluster
-as it found it, with the first project's pod still reaching STS and S3; both uninstalled to nothing; then the kind-aws provider making and deleting a cluster of its own. Signature verification of
+as it found it, with the first project's pod still reaching STS and S3; both uninstalled to nothing; then the kind-aws provider making a cluster of its own with `clusterOnly`,
+kind-aws's cert-manager ready on it, an eks add-on with `servicesOnly` and an RDS for PostgreSQL installed there and
+Ready, and the cluster deleted. Signature verification of
 a published plugin is the host's, and runs once a release has published them. `E2E (eks module)` runs the eks
 module's cluster add-on test on plain kind and cluster-providers' conformance suite against the provider.

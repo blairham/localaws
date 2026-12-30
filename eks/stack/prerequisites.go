@@ -14,6 +14,10 @@ import (
 	"github.com/localcloud-io/localcloud-aws/eks/kube"
 )
 
+// CertManagerInstallDocs is where cert-manager's installation is documented,
+// which a refusal for its absence points at.
+const CertManagerInstallDocs = "https://cert-manager.io/docs/installation/"
+
 // MissingForServices names what the cluster lacks for f's data services as
 // an instance that installs nothing cluster-wide: cert-manager, when one of
 // them serves TLS (InstallServices would otherwise install it), and the
@@ -30,7 +34,9 @@ func MissingForServices(ctx context.Context, c *kube.Client, f *config.File) ([]
 			return nil, err
 		}
 		if !ok {
-			missing = append(missing, "cert-manager (a data service here serves TLS, from a CA cert-manager issues)")
+			missing = append(missing, "cert-manager (a data service here serves TLS, from a CA cert-manager issues; "+
+				"install cert-manager on the cluster first, "+CertManagerInstallDocs+
+				", or let the kind-aws provider make the cluster, which installs it)")
 		}
 	}
 	_, err := c.CS.CoreV1().ConfigMaps(kubeSystem).Get(ctx, coreDNS, metav1.GetOptions{})

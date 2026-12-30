@@ -16,6 +16,7 @@ import (
 	fakediscovery "k8s.io/client-go/discovery/fake"
 	"k8s.io/client-go/kubernetes/fake"
 
+	"github.com/localcloud-io/localcloud-aws/eks/config"
 	"github.com/localcloud-io/localcloud-aws/eks/kube"
 )
 
@@ -100,6 +101,58 @@ func TestCertManagerIsInstalledOnlyWhenNoneOrKindAWSs(t *testing.T) {
 				t.Errorf("install = %t, %v; want %t", install, err, tc.install)
 			}
 		})
+	}
+}
+
+// The kind-aws provider's clusters get cert-manager alone (Options.CertManager)
+// when nothing needs the CA: kind-aws's is (re)applied, another is used as it
+// is wherever it keeps ClusterIssuer Secrets, since an instance's CA is
+// namespaced.
+func TestCertManagerAloneIsInstalledOnlyWhenNoneOrKindAWSs(t *testing.T) {
+	const api = certManagerAPI
+	for name, tc := range map[string]struct {
+		c       *kube.Client
+		install bool
+	}{
+		"none":       {c: clusterWith(t, nil), install: true},
+		"kind-aws's": {c: clusterWith(t, []string{api}, deployment("cert-manager", "cert-manager", kube.FieldManager, certManagerLabels)), install: true},
+		"another":    {c: clusterWith(t, []string{api}, deployment("cert-manager", "cert-manager", "helm", certManagerLabels))},
+		"another, keeping Secrets elsewhere": {c: clusterWith(t, []string{api}, deployment("security", "cm", "helm", certManagerLabels,
+			clusterResourceNamespaceFlag+"security"))},
+		"another, unlabeled": {c: clusterWith(t, []string{api}, deployment("cert-manager", "cert-manager", "helm", nil))},
+	} {
+		t.Run(name, func(t *testing.T) {
+			install, err := shouldInstallCertManagerAlone(t.Context(), tc.c)
+			if err != nil || install != tc.install {
+				t.Errorf("install = %t, %v; want %t", install, err, tc.install)
+			}
+		})
+	}
+}
+
+// Without Options.CertManager a file that needs no CA leaves cert-manager
+// alone: an install by the eks add-on or the CLI is unchanged. With it,
+// another cert-manager on the cluster is used, and nothing is applied.
+func TestCertManagerOnlyWithTheOptionWhenNothingNeedsTheCA(t *testing.T) {
+	f, err := config.ForCluster("web")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.NeedsCA() {
+		t.Fatal("a default file needs the CA; the test needs one that does not")
+	}
+	var w strings.Builder
+	if err := certManager(t.Context(), &w, clusterWith(t, nil), f, Options{}); err != nil || w.Len() > 0 {
+		t.Errorf("without the option: %v, %q; want nothing done", err, w.String())
+	}
+	theirs := clusterWith(
+		t,
+		[]string{certManagerAPI},
+		deployment("cert-manager", "cert-manager", "helm", certManagerLabels),
+	)
+	if err := certManager(t.Context(), &w, theirs, f, Options{CertManager: true}); err != nil ||
+		!strings.Contains(w.String(), "using the cluster's cert-manager") {
+		t.Errorf("with the option, beside another cert-manager: %v, %q", err, w.String())
 	}
 }
 

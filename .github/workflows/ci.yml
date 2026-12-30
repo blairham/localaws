@@ -310,7 +310,9 @@ jobs:
                    TestPluginsOnKind/cluster/services-only/outputs \
                    TestPluginsOnKind/cluster/services-only/pod-reaches-sts-and-s3 \
                    TestPluginsOnKind/cluster/services-only/uninstall-leaves-the-other-project \
-                   TestPluginsOnKind/cluster/uninstall TestPluginsOnKind/kind-aws; do
+                   TestPluginsOnKind/cluster/uninstall TestPluginsOnKind/kind-aws \
+                   TestPluginsOnKind/kind-aws/cert-manager-ready \
+                   TestPluginsOnKind/kind-aws/services-only-rds-postgres; do
             grep -qE -- "--- PASS: $c \(" "$RUNNER_TEMP/e2e.log" || { echo "::error::case $c did not pass"; exit 1; }
           done
           # Nothing the run made may outlive it.

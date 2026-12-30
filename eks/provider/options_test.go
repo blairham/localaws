@@ -61,6 +61,35 @@ func TestClusterOnlyLeavesTheDataServicesOut(t *testing.T) {
 	}
 }
 
+// A cluster the provider makes is installed with cert-manager whatever its
+// file needs: with ClusterOnly (no data service left to need the CA) and
+// with a default file (no ALB), as with the file's TLS data services.
+func TestEnsureInstallsCertManagerOnTheClustersItMakes(t *testing.T) {
+	for _, only := range []bool{false, true} {
+		p, b := shapedProvider(t, Options{ClusterOnly: only})
+		if _, err := p.Ensure(t.Context(), cluster.Request{Ref: cluster.Ref{Name: "dev"}}); err != nil {
+			t.Fatal(err)
+		}
+		if only && b.created["dev"].NeedsCA() {
+			t.Fatal("ClusterOnly's file needs the CA; the case would prove nothing")
+		}
+		if !b.certManager["dev"] {
+			t.Errorf("ClusterOnly %v: installed without cert-manager", only)
+		}
+	}
+	b := newFakeBackend(t)
+	p := testProvider(t, b)
+	if _, err := p.Ensure(t.Context(), cluster.Request{Ref: cluster.Ref{Name: "plain"}}); err != nil {
+		t.Fatal(err)
+	}
+	if b.created["plain"].NeedsCA() || b.created["plain"].LoadBalancer.ALB != nil {
+		t.Fatal("a default file has an ALB or needs the CA; the case would prove nothing")
+	}
+	if !b.certManager["plain"] {
+		t.Error("a default file (no ALB): installed without cert-manager")
+	}
+}
+
 // Mounts are mounted on every node, and the file's mountHome: adds the
 // home directory, as kind-compose's provider target mounted it.
 func TestMountsAndMountHome(t *testing.T) {
